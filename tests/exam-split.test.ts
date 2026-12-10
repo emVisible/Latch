@@ -26,11 +26,59 @@ test("an exam draft does not consult the atom registry", async () => {
   }
 });
 
-test("the shipped exam and atom share one commit, so that pair cannot promote", () => {
-  const issue = authoringSplitIssue(
-    path.join(LATCH_ROOT, "library/cards/diff-use-effect/exam.json"),
-  );
-  assert.match(issue ?? "", /同一次提交/);
+test("the shipped exam and atom share one commit, so that pair cannot promote", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const repo = await makeRepo();
+  try {
+    const card = path.join(repo, "library/cards/demo");
+    const atoms = path.join(repo, "library/atoms");
+    await fs.mkdir(card, { recursive: true });
+    await fs.mkdir(atoms, { recursive: true });
+    const exam = path.join(card, "exam.json");
+    const atom = path.join(atoms, "index.mjs");
+    await fs.writeFile(exam, "{}\n");
+    await fs.writeFile(atom, "export const atom = 1;\n");
+    execFileSync("git", ["-C", repo, "add", "library"]);
+    execFileSync(
+      "git",
+      [
+        "-C",
+        repo,
+        "-c",
+        "user.email=probe@latch.test",
+        "-c",
+        "user.name=latch",
+        "commit",
+        "-qm",
+        "exam and atom together",
+      ],
+      { stdio: "ignore" },
+    );
+
+    assert.match(authoringSplitIssue(exam, repo) ?? "", /同一次提交/);
+
+    // 原子后来单独前进一次，这一对就不再共享提交，规则不该误报。
+    await fs.writeFile(atom, "export const atom = 2;\n");
+    execFileSync("git", ["-C", repo, "add", "library/atoms/index.mjs"]);
+    execFileSync(
+      "git",
+      [
+        "-C",
+        repo,
+        "-c",
+        "user.email=probe@latch.test",
+        "-c",
+        "user.name=latch",
+        "commit",
+        "-qm",
+        "atom moves on",
+      ],
+      { stdio: "ignore" },
+    );
+    assert.equal(authoringSplitIssue(exam, repo), null);
+  } finally {
+    await cleanup(repo);
+  }
 });
 
 test("grading that can read the card skill or the atom source does not pass", async () => {

@@ -40,9 +40,12 @@ function lastCommit(cwd: string, file: string): string | null {
 }
 
 /** Null when the exam is outside this Latch checkout, or the two files were last touched by different commits. */
-export function authoringSplitIssue(examFile: string): string | null {
+export function authoringSplitIssue(
+  examFile: string,
+  rootDir: string = LATCH_ROOT,
+): string | null {
   const exam = path.resolve(examFile);
-  const root = path.resolve(LATCH_ROOT);
+  const root = path.resolve(rootDir);
   if (exam !== root && !exam.startsWith(root + path.sep)) return null;
   const examCommit = lastCommit(root, exam);
   const atomCommit = lastCommit(root, path.join(root, "library", "atoms", "index.mjs"));
