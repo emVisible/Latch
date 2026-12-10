@@ -37,6 +37,54 @@ npm run build
 ```
 
 方案与调研见 [PLAN.md](PLAN.md)、[docs/v2-loop.md](docs/v2-loop.md)。下一版方向见 [docs/v3-direction.md](docs/v3-direction.md)。
+分支时间线的设计与边界见 [docs/v4-branching.md](docs/v4-branching.md)。
+
+## 时间线
+
+`latch timeline --cwd <repo>` 打开分支时间线：一条线是你走过的决定与门禁，旁边的线是
+「如果当初选了另一条」的设想。投影由编译表按假设重算，标 `SPECULATIVE PROJECTION`；
+判定只来自真实 run。
+
+```bash
+latch decide new --cwd <repo>                        # 写一份决定文件模板
+latch decide --cwd <repo> --file decision.json        # 记录决定（≥2 个选项）
+latch decide choose <decision> <option> --cwd <repo>  # 采纳，开一条新线
+latch decide speculate <decision> <option> --text <设想>
+latch decide reconcile <decision> <option> --predicted <sig> --realized <sig>
+
+latch projected <route> --cwd <repo> [--pin <atom>=true] [--slot <id>=pass]
+latch what-if <route> --cwd <repo> [--k 1|2]         # 翻一个原子，看最近的替代结局
+```
+
+Web 默认落在 `/timeline`。它只有两个写入：记录决定、采纳选项；不能产生或修改判定。
+
+## 谁在跑
+
+多工作树多 agent 时，真正麻烦的不是端口被占，而是**进程活下来而你不知道**。`latch listen` 只读地对着机器做一次对账：
+
+```bash
+latch listen        # 开发服务器 + 没占端口的僵尸开发进程
+latch listen --all  # 再加上应用、编辑器、数据库等其余监听者
+latch listen --json # 同样的表，供脚本消费
+```
+
+它回答四个问题：谁在监听、在哪个目录、跑了多久、**是谁启动的**。最后一项来自内核的
+`tty` 字段，不靠猜命令行：
+
+```
+*:8000   pid 8000   26m  终端已退出
+~/orca/workspaces/chatreminder/earnings-cycle-backend
+```
+
+「终端已退出」表示它确实是从终端启动的，但那个终端已经不在了 —— 这正是需要一个对账
+命令的情形，也是端口监控最容易漏掉的一类。它不杀进程、不绑端口、不写注册表：注册表会
+过期并撒谎，内核的表不会。
+
+三件已实测的事决定了它的形状，写在 `shared/listen.ts` 的文件头：
+
+- 同一个端口号可以被 IPv6 和 IPv4 两个进程同时监听，彼此看不见；
+- 端口探测与绑定之间有窗口，对 Node 更糟 —— libuv 把 `EADDRINUSE` 推迟到 `listen()`；
+- 一个开发服务器可以完全不占端口，却仍然活着。
 
 ## 常用命令
 

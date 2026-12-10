@@ -36,14 +36,19 @@ test("library page has no init, mount, or hook install control", async () => {
   }
 });
 
-test("retired pages are gone and old routes redirect to the library", async () => {
+test("retired pages are gone and the timeline is the landing screen", async () => {
   const app = await fs.readFile(path.join(root, "web/src/App.tsx"), "utf8");
-  assert.match(app, /Navigate to="\/library"/);
-  for (const route of ["/", "/routes", "/deploy", "/edit"]) {
-    assert.match(app, new RegExp(`path="${route}"`));
+  for (const route of ["/", "/routes"]) {
+    const block = app.split(`path="${route}"`)[1] ?? "";
+    assert.match(block.slice(0, 120), /Navigate to="\/timeline"/, `${route} must land on /timeline`);
+  }
+  for (const route of ["/deploy", "/edit"]) {
+    const block = app.split(`path="${route}"`)[1] ?? "";
+    assert.match(block.slice(0, 120), /Navigate to="\/library"/, `${route} must land on /library`);
   }
   assert.doesNotMatch(app, /DeployPage|EditPage|RoutePage|HomePage|NextForm/);
   assert.match(app, />\s*库\s*</);
+  assert.match(app, />\s*时间线\s*</);
   for (const file of [
     "web/src/pages/DeployPage.tsx",
     "web/src/pages/EditPage.tsx",

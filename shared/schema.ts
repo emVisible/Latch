@@ -533,3 +533,90 @@ export function validateMap(value: unknown): string[] {
 export function asRoute(value: unknown): RouteDefinition {
   return value as RouteDefinition;
 }
+
+export type DecisionOptionDocument = {
+  id: string;
+  label: string;
+  assumption: {
+    added?: string[];
+    removed?: string[];
+    changedPaths?: string[];
+    pins?: Record<string, boolean>;
+    slots?: Record<string, "pass" | "fail">;
+  };
+};
+
+export function validateDecisionOptions(value: unknown): string[] {
+  const issues: string[] = [];
+  if (value === undefined) return issues;
+  if (!Array.isArray(value)) return ["decision.options: 需要数组"];
+  if (value.length < 2) issues.push("decision.options: 至少两个选项才算分叉");
+  if (value.length > 8) issues.push("decision.options: 最多 8 个选项");
+  const ids = new Set<string>();
+  value.forEach((raw, i) => {
+    const p = `decision.options[${i}]`;
+    if (!isRecord(raw)) {
+      issues.push(`${p}: 必须是对象`);
+      return;
+    }
+    if (typeof raw.id !== "string" || !NAME_RE.test(raw.id)) {
+      issues.push(`${p}.id: 非法名称`);
+    } else if (ids.has(raw.id)) {
+      issues.push(`${p}.id: 重复「${raw.id}」`);
+    } else {
+      ids.add(raw.id);
+    }
+    if (typeof raw.label !== "string" || !raw.label.trim()) {
+      issues.push(`${p}.label: 必填`);
+    }
+    if (raw.assumption === undefined) return;
+    if (!isRecord(raw.assumption)) {
+      issues.push(`${p}.assumption: 必须是对象`);
+      return;
+    }
+    for (const key of ["added", "removed", "changedPaths"]) {
+      if (raw.assumption[key] !== undefined && !isStringArray(raw.assumption[key])) {
+        issues.push(`${p}.assumption.${key}: 需要字符串数组`);
+      }
+    }
+    if (raw.assumption.pins !== undefined) {
+      if (!isRecord(raw.assumption.pins)) {
+        issues.push(`${p}.assumption.pins: 必须是对象`);
+      } else {
+        for (const [name, flag] of Object.entries(raw.assumption.pins)) {
+          if (typeof flag !== "boolean") {
+            issues.push(`${p}.assumption.pins.${name}: 必须是布尔值`);
+          }
+        }
+      }
+    }
+    if (raw.assumption.slots !== undefined) {
+      if (!isRecord(raw.assumption.slots)) {
+        issues.push(`${p}.assumption.slots: 必须是对象`);
+      } else {
+        for (const [name, answer] of Object.entries(raw.assumption.slots)) {
+          if (answer !== "pass" && answer !== "fail") {
+            issues.push(`${p}.assumption.slots.${name}: 只能是 pass 或 fail`);
+          }
+        }
+      }
+    }
+  });
+  return issues;
+}
+
+export function validateDecision(value: unknown): string[] {
+  const issues: string[] = [];
+  if (!isRecord(value)) return ["decision: 必须是对象"];
+  if (typeof value.title !== "string" || !value.title.trim()) {
+    issues.push("decision.title: 必填");
+  }
+  if (typeof value.question !== "string" || !value.question.trim()) {
+    issues.push("decision.question: 必填");
+  }
+  if (typeof value.route !== "string" || !NAME_RE.test(value.route)) {
+    issues.push("decision.route: 非法路由名");
+  }
+  issues.push(...validateDecisionOptions(value.options));
+  return issues;
+}

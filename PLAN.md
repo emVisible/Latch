@@ -8,6 +8,8 @@ Latch（闩）是一个本地技能库控制台。它只管两件事：技能从
 
 > 2026-11-23：v2 收到这里。下一版只补现场核对、考卷与作者分开、daily 走得到的闩，见 [docs/v3-direction.md](docs/v3-direction.md)。
 
+> 2026-12-07：v4 把门禁放进「决定 → 选项 → 投影 → 采纳 → 现实」的分支时间线，见 [docs/v4-branching.md](docs/v4-branching.md)。投影不是判定；只有真实 run 有判定权。
+
 ## 名字与标记
 
 - 仓库：Latch

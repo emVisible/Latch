@@ -1,5 +1,6 @@
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { LibraryPage } from "./pages/LibraryPage";
+import { TimelinePage } from "./pages/TimelinePage";
 
 export default function App() {
   return (
@@ -20,13 +21,20 @@ export default function App() {
           >
             库
           </NavLink>
+          <NavLink
+            to="/timeline"
+            className={({ isActive }) => (isActive ? "active" : undefined)}
+          >
+            时间线
+          </NavLink>
         </nav>
       </aside>
       <main className="page">
         <Routes>
           <Route path="/library" element={<LibraryPage />} />
-          <Route path="/" element={<Navigate to="/library" replace />} />
-          <Route path="/routes" element={<Navigate to="/library" replace />} />
+          <Route path="/timeline" element={<TimelinePage />} />
+          <Route path="/" element={<Navigate to="/timeline" replace />} />
+          <Route path="/routes" element={<Navigate to="/timeline" replace />} />
           <Route path="/deploy" element={<Navigate to="/library" replace />} />
           <Route path="/edit" element={<Navigate to="/library" replace />} />
         </Routes>

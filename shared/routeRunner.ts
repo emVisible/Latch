@@ -23,6 +23,7 @@ import { LeaseError, acquireLease, gitRoot, stampLease } from "./lease.js";
 import { runMapFollow } from "./map.js";
 import { formatRunOutput, runDomain } from "./runner.js";
 import { routeFixturesDir } from "./paths.js";
+import { readTimeline, recordRun } from "./timeline.js";
 
 export type RouteRunResult = {
   route: string;
@@ -170,7 +171,7 @@ function pickLink(
 export async function runRoute(
   name: string,
   cwd: string,
-  options: { window?: string; print?: boolean; session?: string } = {},
+  options: { window?: string; print?: boolean; session?: string; branch?: string | null } = {},
 ): Promise<RouteRunResult> {
   const windowSpec = options.window ?? "worktree";
   const route = await readRoute(name);
@@ -431,6 +432,26 @@ export async function runRoute(
   }
   journal.status = status;
   await writeJournal(snapshot.repo, journal);
+
+  try {
+    const timeline = await readTimeline(snapshot.repo);
+    await recordRun(snapshot.repo, {
+      route: name,
+      window: snapshot.window,
+      exitCode,
+      status,
+      linkId: lastLink ?? null,
+      stage: lastStage ?? null,
+      snapshotHash: snapshot.hash,
+      routeHash: compile.linkmap.routeHash,
+      atomsHash: registry.hash,
+      // A run lands on the line the user is currently reading, unless the
+      // caller names one explicitly. `runRoute` never invents a line.
+      branch: options.branch !== undefined ? options.branch : timeline.active,
+    });
+  } catch (e) {
+    log.push(`[时间线] 写入失败：${e instanceof Error ? e.message : String(e)}`);
+  }
 
   return {
     ...base,

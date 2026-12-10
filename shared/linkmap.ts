@@ -39,12 +39,12 @@ export function hashRoute(route: RouteDefinition): string {
     .slice(0, 16);
 }
 
-function parseConstraint(c: string): [string, string] | null {
+export function parseConstraint(c: string): [string, string] | null {
   const m = c.match(/^\s*([\w.]+)\s*=>\s*(!?[\w.]+)\s*$/);
   return m ? [m[1], m[2]] : null;
 }
 
-function feasible(
+export function feasibleAssignment(
   values: Record<string, boolean>,
   constraints: [string, string][],
 ): boolean {
@@ -162,7 +162,7 @@ export function compileRoute(
       scope.forEach((name, i) => {
         values[name] = (mask & (1 << i)) !== 0;
       });
-      if (!feasible(values, constraints)) continue;
+      if (!feasibleAssignment(values, constraints)) continue;
       feasibleCount++;
       const hits: string[] = [];
       for (const link of stage.links ?? []) {

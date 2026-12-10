@@ -22,6 +22,21 @@ import { addSessionStep, endSession, openSession, readSession, SessionError } fr
 import { loadSettings } from "../shared/settings.js";
 import { runDomain, formatRunOutput } from "../shared/runner.js";
 import {
+  addDecision,
+  adoptLine,
+  appendDecisionFile,
+  chooseOption,
+  DecisionError,
+  reconcile,
+  speculate,
+  writeDecisionTemplate,
+  ensureTimelineDir,
+} from "../shared/decisions.js";
+import { buildBranchView, timelineFacts } from "../shared/branchView.js";
+import { counterfactuals, projectRoute } from "../shared/projection.js";
+import { readTimeline, verifyTimeline } from "../shared/timeline.js";
+import { isAlive, listenTable, type Listener, type ListenTable } from "../shared/listen.js";
+import {
   answerSlot,
   checkRoute,
   explainRoute,
@@ -56,6 +71,17 @@ function usage() {
   latch exam draft <card> --cwd <repo>
   latch card capture-naive <card> --cwd <repo> --source <path>
   latch card promote <card> --cwd <repo>
+  latch decide --cwd <repo> --file <decision.json>
+  latch decide new [--out <file>]
+  latch decide choose <decision> <option> --cwd <repo> [--rationale <text>]
+  latch decide adopt <choose-id>|--main --cwd <repo>
+  latch decide speculate <decision> <option> --text <text> --cwd <repo>
+  latch decide reconcile <decision> <option> --predicted <sig> --realized <sig> --cwd <repo>
+  latch timeline --cwd <repo> [--json] [--verify]
+  latch listen [--json] [--all]          谁在跑：端口 → 进程 → 工作树。只读
+  latch what-if <route> --cwd <repo> [--k 1|2] [--json]
+  投影：给定假设前提，编译表会走到哪些结局。不执行、不写回执
+  latch projected <route> --cwd <repo> [--pin <atom>=true|false] [--slot <id>=pass|fail] [--json]
   latch bot next --cwd <repo>             一轮只给一个下一步。JSON 后接「下一步：」
 
 窗口 window：
@@ -73,6 +99,10 @@ function usageShort() {
   latch map "<说法>"
   latch map add
   latch prove --evidence <file> [--at <location> --position <位置> --observe <文字>]
+  latch decide --file <decision.json>     记录一个决定与它的选项
+  latch decide choose <decision> <option> 采纳一条线
+  latch timeline                          看分支时间线
+  latch listen                            谁在跑、在哪个目录
   latch next
   latch daily
   latch help all    打印维护命令`);
@@ -738,6 +768,419 @@ async function cmdUse(args: Args): Promise<number> {
   }
 }
 
+async function cmdDecide(args: Args): Promise<number> {
+  const action = args.positional[0];
+  const cwd = str(args.flags, "cwd");
+  try {
+    if (action === "new") {
+      output(await writeDecisionTemplate(str(args.flags, "out") || undefined));
+      return 0;
+    }
+    if (!cwd) {
+      console.error(
+        "用法：latch decide --cwd <repo> --file <decision.json> | choose <decision> <option> | adopt <id>|--main | speculate | reconcile | new",
+      );
+      return 2;
+    }
+    const repo = gitRoot(path.resolve(cwd));
+    if (action === "choose") {
+      const decision = args.positional[1];
+      const option = args.positional[2];
+      if (!decision || !option) {
+        console.error("用法：latch decide choose <decision> <option> [--rationale <text>]");
+        return 2;
+      }
+      const node = await chooseOption(repo, {
+        decision,
+        option,
+        ...(str(args.flags, "rationale") ? { rationale: str(args.flags, "rationale") } : {}),
+      });
+      output(`已采纳 ${decision}/${option} → 新线 ${node.id}`);
+      output(`真实 run 的结论尚未产生；投影不是判定。`);
+      return 0;
+    }
+    if (action === "adopt") {
+      const id = args.positional[1];
+      if (!id && !flag(args.flags, "main")) {
+        console.error("用法：latch decide adopt <choose-id> | --main");
+        return 2;
+      }
+      await adoptLine(repo, id ?? null);
+      output(id ? `已切换到线 ${id}` : "已切回主线");
+      return 0;
+    }
+    if (action === "speculate") {
+      const decision = args.positional[1];
+      const option = args.positional[2];
+      if (!decision || !option) return 2;
+      const node = await speculate(repo, {
+        decision,
+        option,
+        text: str(args.flags, "text"),
+        source: str(args.flags, "source", "human"),
+      });
+      output(`已记录设想 ${node.id}（不是判定，不参与路由）`);
+      return 0;
+    }
+    if (action === "reconcile") {
+      const decision = args.positional[1];
+      const option = args.positional[2];
+      if (!decision || !option) return 2;
+      await reconcile(repo, {
+        decision,
+        option,
+        predicted: str(args.flags, "predicted"),
+        realized: str(args.flags, "realized"),
+        note: str(args.flags, "note"),
+      });
+      output("已记录分歧：预测与现实各自保留");
+      return 0;
+    }
+    const file = str(args.flags, "file");
+    if (!file) {
+      console.error("用法：latch decide --cwd <repo> --file <decision.json>");
+      return 2;
+    }
+    await ensureTimelineDir(repo);
+    const node = await appendDecisionFile(repo, file);
+    output(`已记录决定 ${node.id} · ${node.title}`);
+    for (const option of node.options) output(`  ${option.id}  ${option.label}`);
+    output("下一步：latch decide choose <decision> <option> --cwd " + repo);
+    return 0;
+  } catch (e) {
+    console.error(e instanceof DecisionError ? e.message : e instanceof Error ? e.message : String(e));
+    return e instanceof DecisionError ? 2 : 1;
+  }
+}
+
+async function cmdTimeline(args: Args): Promise<number> {
+  const cwd = str(args.flags, "cwd", process.cwd());
+  const repo = gitRoot(path.resolve(cwd));
+  const timeline = await readTimeline(repo);
+  if (flag(args.flags, "verify")) {
+    const issues = verifyTimeline(timeline.nodes);
+    if (timeline.broken.length) {
+      output(`时间线不完整：${timeline.broken.length} 处`);
+      for (const item of timeline.broken) output(`  ${item.line || "-"} ${item.reason}`);
+      return 1;
+    }
+    if (issues.length) {
+      output(issues.join("\n"));
+      return 1;
+    }
+    output(`时间线完整：${timeline.nodes.length} 个节点，head=${timeline.head ?? "(none)"}`);
+    return 0;
+  }
+  const view = await buildBranchView(repo, { project: str(args.flags, "project", "1") !== "0" });
+  if (flag(args.flags, "json")) {
+    output(JSON.stringify({ ...view, timeline }, null, 2));
+    return 0;
+  }
+  output(renderTimeline(timeline, view));
+  return 0;
+}
+
+function renderTimeline(
+  timeline: Awaited<ReturnType<typeof readTimeline>>,
+  view: Awaited<ReturnType<typeof buildBranchView>>,
+): string {
+  const lines: string[] = ["Latch · timeline"];
+  if (timeline.broken.length) {
+    lines.push(`[时间线不完整] ${timeline.broken.length} 处`);
+    for (const item of timeline.broken) lines.push(`  ${item.line || "-"} ${item.reason}`);
+  }
+  if (view.warnings.length) {
+    lines.push("");
+    for (const warning of view.warnings) lines.push(`[警告] ${warning}`);
+  }
+  if (timeline.nodes.length === 0) {
+    lines.push("", "还没有决定。", '  latch decide new');
+    return lines.join("\n");
+  }
+  for (const line of view.lines) {
+    lines.push("", line.branch ? `● ${line.title}` : "● 主线");
+    for (const node of line.nodes) {
+      const mark = line.branch ? "│" : "│";
+      if (node.kind === "decision") {
+        lines.push(`${mark} ✦ ${node.title}`);
+        const decision = line.decisions.find((d) => d.node.id === node.id);
+        for (const option of decision?.options ?? []) {
+          const chosen = decision?.chosen === option.id;
+          const sig = option.signature ?? "(无投影)";
+          lines.push(
+            `${mark}   ${chosen ? "▶" : "·"} ${option.id} ${option.label} · 落点 ${sig} · ${option.evidence}`,
+          );
+          if (option.resolved?.assumed.length) {
+            lines.push(
+              `${mark}       假设为假：${option.resolved.assumed.join(", ")}`,
+            );
+          }
+          if (option.resolved?.pendingSlot) {
+            lines.push(`${mark}       停在 slot：${option.resolved.pendingSlot}`);
+          }
+          if (option.error) lines.push(`${mark}       ${option.error}`);
+        }
+        continue;
+      }
+      if (node.kind === "choose") {
+        lines.push(`${mark} → 选择 ${node.option}`);
+        continue;
+      }
+      if (node.kind === "run") {
+        const verdict =
+          node.exitCode === 0 ? "PASS" : node.exitCode === 1 ? "BLOCKED" : node.exitCode === 5 ? "NEEDS SLOT" : "FAILED";
+        lines.push(`${mark} ${verdict} ${node.route} · ${node.linkId ?? "?"} · ${node.at}`);
+        continue;
+      }
+      if (node.kind === "speculation") {
+        lines.push(`${mark} ~ 设想（${node.source}）：${node.text}`);
+        continue;
+      }
+      if (node.kind === "reconcile") {
+        lines.push(`${mark} ! 分歧：预测 ${node.predicted} / 现实 ${node.realized}`);
+      }
+    }
+    const ending = line.ending;
+    lines.push(`${line.branch ? "└" : "└"} 结局 ${ending.verdict}${ending.predicted ? ` · 曾预测 ${ending.predicted}` : ""}${ending.diverged ? " · 分歧" : ""}`);
+  }
+  return lines.join("\n");
+}
+
+async function cmdWhatIf(args: Args): Promise<number> {
+  const name = args.positional[0];
+  if (!name) return 2;
+  const cwd = path.resolve(str(args.flags, "cwd", process.cwd()));
+  const repo = gitRoot(cwd);
+  const report = await counterfactuals(name, {
+    atoms: await currentAtoms(repo, name),
+    slots: {},
+    k: Number(str(args.flags, "k", "1")) === 2 ? 2 : 1,
+  });
+  if (flag(args.flags, "json")) {
+    output(JSON.stringify(report, null, 2));
+    return 0;
+  }
+  output(`Latch · what-if ${name}`);
+  output(`当前结局 ${report.baseline.endings.map((e) => `${e.status}:${e.linkId}`).join(" 与 ") || "(无)"}`);
+  for (const warning of report.baseline.warnings) output(`[警告] ${warning}`);
+  if (!report.flips.length) {
+    output("");
+    output("翻任何一个原子都不改变结局：这条路由对当前事实不敏感。");
+    return 0;
+  }
+  output("");
+  output(`翻一个原子（k=${Number(str(args.flags, "k", "1"))}）：`);
+  for (const flip of report.flips) {
+    const opens = flip.diff.added.filter((s) => s.startsWith("passed:"));
+    const closes = flip.diff.removed.filter((s) => s.startsWith("passed:"));
+    const added = flip.diff.added.length;
+    const removed = flip.diff.removed.length;
+    const delta =
+      added === 0 && removed === 1
+        ? "只关掉了当前那条结局"
+        : added === 0 && removed > 1
+          ? `关掉 ${removed} 条结局`
+          : removed === 0 && added > 0
+            ? `打开 ${added} 条结局`
+            : `结局变化 +${added} -${removed}`;
+    const pass = closes.length && !opens.length ? "（会丢掉通过）" : opens.length ? "（可走到通过）" : "";
+    output(`  ${flip.atom} ${flip.from} → ${flip.to}：${delta}${pass}`);
+  }
+  if (report.repairs.length) {
+    output("");
+    output("能解开当前拦截的单点改动：");
+    for (const repair of report.repairs) output(`  ${repair.atom} ${repair.from} → ${repair.to}`);
+  }
+  return 0;
+}
+
+async function currentAtoms(repo: string, routeName: string): Promise<Record<string, boolean>> {
+  const { loadAtomRegistry, evaluateAtoms } = await import("../shared/atoms.js");
+  const { readRoute } = await import("../shared/route.js");
+  const route = await readRoute(routeName);
+  const registry = await loadAtomRegistry();
+  const snapshot = await collectSnapshot(repo, "worktree");
+  return evaluateAtoms(route.routingAtoms, snapshot, registry.atoms).values;
+}
+
+async function cmdProjected(args: Args): Promise<number> {
+  const name = args.positional[0];
+  if (!name) return 2;
+  const cwd = path.resolve(str(args.flags, "cwd", process.cwd()));
+  const pins: Record<string, boolean> = {};
+  for (const entry of args.positional.slice(1)) {
+    const m = entry.match(/^([\w.]+)=(true|false|1|0)$/);
+    if (m) pins[m[1]] = m[2] === "true" || m[2] === "1";
+  }
+  const pinsFlag = str(args.flags, "pin");
+  if (pinsFlag) {
+    const m = pinsFlag.match(/^([\w.]+)=(true|false|1|0)$/);
+    if (!m) {
+      console.error("--pin 形如 --pin diff.useEffect=false");
+      return 2;
+    }
+    pins[m[1]] = m[2] === "true" || m[2] === "1";
+  }
+  const slots: Record<string, "pass" | "fail"> = {};
+  const slotFlag = str(args.flags, "slot");
+  if (slotFlag) {
+    const m = slotFlag.match(/^([\w.]+)=(pass|fail)$/);
+    if (!m) {
+      console.error("--slot 形如 --slot style-drift=fail");
+      return 2;
+    }
+    slots[m[1]] = m[2] as "pass" | "fail";
+  }
+  const result = await projectRoute(name, {
+    atoms: { ...(await currentAtoms(cwd, name)), ...pins },
+    slots,
+  });
+  if (flag(args.flags, "json")) {
+    output(JSON.stringify(result, null, 2));
+    return 0;
+  }
+  output(`Latch · 投影 ${name}`);
+  for (const ending of result.endings) {
+    output(`  ${ending.status} exit=${ending.exit} ${ending.linkId}@${ending.stage} · ${ending.reason}`);
+  }
+  for (const warning of result.warnings) output(`[警告] ${warning}`);
+  output("");
+  output("投影不是判定：它没有执行任何域，也没有写回执。");
+  return 0;
+}
+
+async function cmdListen(args: Args): Promise<number> {
+  const table = await listenTable();
+  if (flag(args.flags, "json")) {
+    output(JSON.stringify(table, null, 2));
+    return table.error ? 2 : 0;
+  }
+  if (table.error) {
+    console.error(table.error);
+    return 2;
+  }
+  output(renderListen(table, flag(args.flags, "all")));
+  return 0;
+}
+
+function sinceText(startedAt: string | null): string {
+  if (!startedAt) return "?";
+  const started = Date.parse(startedAt);
+  if (Number.isNaN(started)) return "?";
+  const ms = Date.now() - started;
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`;
+  const hours = Math.floor(ms / 3_600_000);
+  const minutes = Math.round((ms % 3_600_000) / 60_000);
+  return minutes ? `${hours}h${minutes}m` : `${hours}h`;
+}
+
+function shortCwd(cwd: string | null): string {
+  if (!cwd) return "(cwd 读不到)";
+  const home = process.env.HOME ?? "";
+  return home && cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+}
+
+function addressText(row: Listener): string {
+  if (row.addresses.length === 0) return "—";
+  return row.addresses
+    .map((a) => `${a.host === "*" ? "*" : a.host}:${a.port}`)
+    .sort()
+    .join("  ");
+}
+
+/**
+ * How a process got here, compressed to what changes a decision.
+ *
+ * The pair that matters is `terminal` + `ppid 1`: a terminal launched it and
+ * nothing owns it any more. That is a dev server whose shell was closed without
+ * the child dying — the case a port-only view loses once it stops listening.
+ */
+function originText(row: Listener): string {
+  if (row.origin === "terminal") return row.ppid === 1 ? "终端已退出" : "终端";
+  if (row.origin === "from-terminal") return "终端分离";
+  if (row.origin === "daemon") return "守护进程";
+  if (row.origin === "supervised") return "被托管";
+  return "已退出";
+}
+
+function renderListen(table: ListenTable, showAll: boolean): string {
+  const lines: string[] = [];
+  lines.push("Latch · 谁在跑");
+  lines.push("");
+
+  const live = table.servers.filter((row) => isAlive(row.pid));
+  const gone = table.servers.filter((row) => !isAlive(row.pid));
+
+  if (live.length === 0) {
+    lines.push("没有识别到正在监听的开发服务器。");
+  } else {
+    lines.push(`开发服务器（${live.length}）`);
+    for (const row of live) {
+      lines.push(
+        `  ${addressText(row).padEnd(26)} pid ${String(row.pid).padEnd(7)} ${sinceText(row.startedAt).padStart(5)}  ${originText(row)}`,
+      );
+      lines.push(`  ${shortCwd(row.repo ?? row.cwd)}`);
+      lines.push(`    ${row.command.slice(0, 110)}`);
+    }
+  }
+
+  // A pid from `lsof` can be gone by the time we ask `ps` about it. Reporting it
+  // as a server would be a stale claim; reporting nothing would hide a race.
+  if (gone.length) {
+    lines.push("");
+    lines.push(`扫描期间退出的（${gone.length}）`);
+    for (const row of gone) {
+      lines.push(`  pid ${row.pid}  ${shortCwd(row.cwd)}`);
+    }
+  }
+
+  if (table.idle.length) {
+    lines.push("");
+    lines.push(`没有占端口、但还活着的开发进程（${table.idle.length}）`);
+    for (const row of table.idle) {
+      lines.push(`  pid ${String(row.pid).padEnd(7)} ${sinceText(row.startedAt).padStart(5)}  ${originText(row)}`);
+      lines.push(`  ${shortCwd(row.cwd)}`);
+      lines.push(`    ${row.command.slice(0, 110)}`);
+    }
+  }
+
+  if (table.sharedPorts.length) {
+    lines.push("");
+    lines.push("同一端口号被多个进程监听（地址族不同，互相看不见）");
+    for (const item of table.sharedPorts) {
+      lines.push(`  :${item.port}  pid ${item.holders.join(", ")}`);
+    }
+    lines.push("  结论：不要相信「这个端口是空的」这种判断。绑定要以地址族为准。");
+  }
+
+  if (showAll) {
+    if (table.unknown.length) {
+      lines.push("");
+      lines.push(`其他监听（${table.unknown.length}）`);
+      for (const row of table.unknown) {
+        lines.push(`  ${addressText(row).padEnd(26)} pid ${String(row.pid).padEnd(7)} ${originText(row)}`);
+        lines.push(`  ${shortCwd(row.cwd)}`);
+        lines.push(`    ${row.command.slice(0, 110)}`);
+      }
+    }
+    if (table.services.length) {
+      lines.push("");
+      lines.push(`服务（${table.services.length}）`);
+      for (const row of table.services) {
+        lines.push(`  ${addressText(row).padEnd(26)} ${row.name.padEnd(14)} pid ${row.pid}`);
+      }
+    }
+  } else if (table.unknown.length) {
+    lines.push("");
+    lines.push(`另有 ${table.unknown.length} 个其他监听者，用 --all 查看。`);
+  }
+
+  lines.push("");
+  lines.push("Latch 只读这张表：不杀进程、不绑端口、不写注册表。");
+  return lines.join("\n");
+}
+
 async function cmdNext(args: Args): Promise<number> {
   const repo = await resolveRepo(args.flags, process.cwd());
   return printNext(repo, flag(args.flags, "json"));
@@ -850,6 +1293,16 @@ async function main(): Promise<number> {
       return cmdCard(args);
     case "bot":
       return cmdBot(args);
+    case "decide":
+      return cmdDecide(args);
+    case "timeline":
+      return cmdTimeline(args);
+    case "listen":
+      return cmdListen(args);
+    case "what-if":
+      return cmdWhatIf(args);
+    case "projected":
+      return cmdProjected(args);
     case "summary": {
       const name = args.positional[0];
       if (!name) return 2;

@@ -224,3 +224,253 @@ button.choice[aria-pressed="true"] h2 { color: var(--accent); }
   .row { flex-direction: column; align-items: stretch; }
   .field { flex: 1 1 auto !important; width: 100%; }
 }
+
+/* ── Timeline: spine & lanes ─────────────────────────────────────────────── */
+
+.lanes {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(320px, 1fr);
+  gap: 28px;
+  margin-top: 28px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  scrollbar-width: thin;
+}
+.lanes.single { grid-auto-columns: minmax(0, 1fr); overflow-x: visible; }
+
+.line {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  padding-left: 18px;
+}
+.line.is-branch { border-left: 1px dashed rgba(243, 240, 232, 0.16); }
+
+.line-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+.line-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.line-index {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+.line-time { color: var(--faint); font-family: var(--mono); font-size: 11px; }
+
+.line-body { display: flex; flex-direction: column; gap: 14px; }
+
+/* A decision is a wide text card attached to the rail, never a box in 2D. */
+.decision {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 16px 18px;
+}
+.decision-head h3 { margin: 6px 0 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.decision-question { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.decision-why { margin: 8px 0 0; color: var(--faint); font-size: 13px; line-height: 1.5; }
+
+.kind-tag,
+.projection-tag,
+.speculation-tag {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.kind-tag { color: var(--faint); }
+
+.options { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+
+.option {
+  border-radius: 12px;
+  border: 1px solid transparent;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.option.is-chosen { border-color: rgba(76, 141, 255, 0.35); background: rgba(76, 141, 255, 0.06); }
+
+.option-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.option-mark { color: var(--faint); font-size: 11px; flex: none; }
+.option.is-chosen .option-mark { color: var(--accent); }
+.option-label { font-size: 14px; font-weight: 600; flex: 1 1 auto; min-width: max-content; }
+.option-evidence {
+  flex: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  padding: 2px 7px;
+  font-size: 11px;
+}
+.option-ending {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.option-error { margin: 6px 0 0; color: var(--bad); font-size: 12px; line-height: 1.5; }
+.option-reason { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.option-assumed {
+  margin: 4px 0 0;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.option-ending.v-pass { color: var(--ok); }
+.option-ending.v-block { color: var(--bad); }
+.option-ending.v-wait { color: var(--warn); }
+.option-choose { margin-top: 10px; padding: 7px 12px; font-size: 13px; }
+
+.ending-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.ending-list .v-pass { color: var(--ok); }
+.ending-list .v-block { color: var(--bad); }
+.ending-list .v-wait { color: var(--warn); }
+
+.decision-taken { margin: 12px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.decision-taken.muted { color: var(--faint); }
+
+/* A gate is a band across the rail, not a node: it segments the line. */
+.gate-band {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 9px 2px;
+  font-size: 12px;
+}
+.gate-node {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--faint);
+  font-size: 10px;
+  line-height: 1;
+}
+.gate-name { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.gate-verdict { margin-left: auto; font-weight: 600; letter-spacing: 0.08em; font-size: 11px; }
+.gate-count { color: var(--faint); font-family: var(--mono); font-size: 11px; }
+
+.v-pass .gate-node, .gate-band.v-pass .gate-node { border-color: var(--ok); color: var(--ok); }
+.v-pass, .gate-band.v-pass .gate-verdict { color: var(--ok); }
+.gate-band.v-block .gate-node { border-color: var(--bad); color: var(--bad); border-radius: 4px; }
+.gate-band.v-block .gate-verdict { color: var(--bad); }
+.gate-band.v-fail .gate-node { border-color: var(--bad); color: var(--bad); }
+.gate-band.v-fail .gate-verdict { color: var(--bad); }
+.gate-band.v-wait .gate-node { border-color: var(--warn); color: var(--warn); border-style: dashed; }
+.gate-band.v-wait .gate-verdict { color: var(--warn); }
+.gate-band.v-none .gate-verdict { color: var(--faint); }
+
+.speculation {
+  border-left: 2px solid rgba(226, 177, 90, 0.4);
+  padding: 2px 0 2px 12px;
+}
+.speculation-tag { color: var(--warn); }
+.speculation p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+
+.empty-lane { margin: 0; color: var(--faint); font-size: 13px; }
+
+.empty-state { border-style: dashed; }
+.empty-commands {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #101216;
+  color: var(--text);
+  font-size: 12px;
+}
+
+/* Ending: observed above, speculative in its own dashed inset below. */
+.ending {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 16px;
+}
+.ending-observed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.badge {
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.badge.v-pass { background: rgba(143, 206, 176, 0.14); color: var(--ok); }
+.badge.v-block { background: rgba(239, 125, 132, 0.14); color: var(--bad); }
+.badge.v-fail { background: rgba(239, 125, 132, 0.14); color: var(--bad); }
+.badge.v-wait { background: rgba(226, 177, 90, 0.14); color: var(--warn); }
+.badge.v-none { background: rgba(255, 255, 255, 0.05); color: var(--muted); }
+.ending-caption { color: var(--faint); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; }
+.ending-sig { color: var(--muted); font-size: 11px; }
+.diverged { margin-left: auto; color: var(--warn); font-size: 11px; font-weight: 600; }
+
+.ending-projection {
+  border: 1.5px dashed rgba(243, 240, 232, 0.22);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.015);
+  padding: 10px 12px;
+}
+.ending-projection.is-empty { border-style: dashed; opacity: 0.62; }
+.projection-tag { color: var(--faint); }
+.projection-line { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.projection-line code { color: var(--text); font-size: 11px; }
+
+.warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-left: 2px solid rgba(226, 177, 90, 0.5);
+  padding-left: 12px;
+  margin-top: 18px;
+}
+.warn-line { margin: 0; color: var(--warn); font-size: 13px; line-height: 1.5; }
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 32px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+@media (max-width: 860px) {
+  .lanes { grid-auto-flow: row; grid-auto-columns: auto; overflow-x: visible; }
+  .line { border-left: 0; padding-left: 0; }
+}

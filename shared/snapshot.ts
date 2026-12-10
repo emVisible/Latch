@@ -401,6 +401,29 @@ async function attachContext(snapshot: Snapshot): Promise<Snapshot> {
   );
 }
 
+/**
+ * A hypothetical snapshot derived from a real one. Used by projections: the
+ * atom code is real, the facts are assumed. Never persisted as a run.
+ */
+export function projectSnapshot(
+  base: Snapshot,
+  patch: { added?: string[]; removed?: string[]; changedPaths?: string[] },
+): Snapshot {
+  const input: SnapshotInput = {
+    added: patch.added ?? base.added,
+    removed: patch.removed ?? base.removed,
+    changedPaths: patch.changedPaths ?? base.changedPaths,
+  };
+  return makeSnapshot(base.repo, `projected:${base.window}`, base.gitHead, input, {
+    task: base.task,
+    evidence: base.evidence,
+    files: base.files,
+    map: base.map,
+    session: base.session,
+    policy: base.policy,
+  });
+}
+
 export async function collectSnapshot(
   cwd: string,
   windowSpec = "worktree",
