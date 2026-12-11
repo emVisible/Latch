@@ -413,9 +413,9 @@ test("S1-T1 every entry point answers --help about itself", async () => {
     "run", "rule", "route", "check", "explain", "slot", "hooks", "doctor",
     "init", "session", "target", "atoms", "task", "map", "use", "prove",
     "daily", "next", "help", "exam", "card", "bot", "decide", "timeline",
-    "listen", "migrate", "sync", "status", "what-if", "projected", "summary",
+    "listen", "migrate", "sync", "status", "what-if", "projected", "summary", "mcp",
   ];
-  assert.equal(commands.length, 31);
+  assert.equal(commands.length, 32);
   const results = await Promise.all(
     commands.map(async (cmd) => ({ cmd, out: await runCli(process.cwd(), [cmd, "--help"], process.env) })),
   );

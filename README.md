@@ -97,6 +97,24 @@ latch what-if <route> [--k 1|2]                     # 翻一个原子，看最�
 
 Web 默认落在 `/timeline`。它只有两个写入：记录决定、采纳选项；不能产生或修改判定。
 
+## 给 agent 用：MCP
+
+`latch mcp` 是 stdio 上的 MCP 服务器，暴露五个工具：`next`、`status`、`check`、`explain`、`run`。
+它复用 CLI 的同一批实现，不另开一套逻辑；`run` 是唯一有副作用的工具（写回执、取租约）。
+
+客户端配置（cwd 设成目标仓库，工具默认作用于当前工作区）：
+
+```json
+{
+  "mcpServers": {
+    "latch": { "command": "latch", "args": ["mcp"] }
+  }
+}
+```
+
+opencode / Claude Code / Cursor 的 `mcpServers` 形状一致；具体配置文件位置看各自文档。
+工具可以显式传 `repo`，但只接受当前工作区或已登记仓库，其它路径会被拒绝。
+
 ## 谁在跑
 
 多工作树多 agent 时，真正麻烦的不是端口被占，而是**进程活下来而你不知道**。`latch listen` 只读地对着机器做一次对账：

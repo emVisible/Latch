@@ -49,6 +49,7 @@ import {
 import { applySync, planSync, setHookProvider } from "../shared/sync.js";
 import { installedProviders, type HookProvider } from "../shared/hooks.js";
 import { loopView } from "../shared/loopView.js";
+import { runMcpServer } from "../shared/mcp.js";
 import {
   answerSlot,
   checkRoute,
@@ -94,6 +95,7 @@ const COMMAND_HELP: Record<
   atoms: { usage: "atoms [--cwd] [--window] [--json]", flags: ["cwd", "window", "json"], note: "打印当前快照的原子真值。" },
   exam: { usage: "exam <card> [--cwd]   |   exam draft <card> [--cwd]", flags: ["cwd"] },
   card: { usage: "card capture-naive <card> --source <path>   |   card promote <card>", flags: ["source", "cwd"] },
+  mcp: { usage: "mcp", note: "stdio 上的 MCP 服务器。工具：next / status / check / explain / run。" },
   hooks: { usage: "hooks install|remove --target <id> [--route <name>] [--window <w>]", flags: ["target", "repo", "route", "window"], note: "声明 hooks 写进 latch.json，再按清单同步磁盘。" },
   bot: { usage: "bot next [--cwd <repo>]", flags: ["cwd"], note: "一轮只给一个下一步。stdout 先 JSON，再一行「下一步：」。" },
   decide: { usage: "decide --file <decision.json> | choose <d> <o> | adopt <id>|--main | speculate | reconcile | new", flags: ["file", "out", "rationale", "text", "predicted", "realized", "main", "cwd"], note: "记录决定与选项、采纳一条线。投影不是判定。" },
@@ -120,7 +122,8 @@ function helpFor(cmd: string): string {
   if (entry.aliasOf) lines.push(`别名：等价于 latch ${entry.aliasOf}`);
   if (entry.flags?.length) lines.push(`flag：${entry.flags.map((f) => `--${f}`).join(" ")}`);
   if (entry.note) lines.push(entry.note);
-  lines.push("在别的目录里跑时加 --cwd <repo>；本命令默认作用于当前目录。");
+  // `mcp` is a server the client launches; it takes repos per tool call, not --cwd.
+  if (cmd !== "mcp") lines.push("在别的目录里跑时加 --cwd <repo>；本命令默认作用于当前目录。");
   return lines.join("\n");
 }
 
@@ -162,6 +165,7 @@ function usage() {
   latch decide reconcile <decision> <option> --predicted <sig> --realized <sig>
   latch timeline [--json] [--verify]
   latch listen [--json] [--all]          谁在跑：端口 → 进程 → 工作树。只读
+  latch mcp                               stdio MCP 服务器：next/status/check/explain/run
   latch what-if <route> [--k 1|2] [--json]
   投影：给定假设前提，编译表会走到哪些结局。不执行、不写回执
   latch projected <route> [--pin <atom>=true|false] [--slot <id>=pass|fail] [--json]
@@ -1327,6 +1331,11 @@ async function cmdProjected(args: Args): Promise<number> {
   return 0;
 }
 
+async function cmdMcp(): Promise<number> {
+  // Protocol only on stdout. Anything else the CLI prints would break framing.
+  return runMcpServer();
+}
+
 async function cmdListen(args: Args): Promise<number> {
   const table = await listenTable();
   if (flag(args.flags, "json")) {
@@ -1603,6 +1612,8 @@ async function main(): Promise<number> {
       return cmdTimeline(args);
     case "listen":
       return cmdListen(args);
+    case "mcp":
+      return cmdMcp();
     case "migrate":
       return cmdMigrate(args);
     case "sync":
