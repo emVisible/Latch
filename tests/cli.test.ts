@@ -442,10 +442,12 @@ test("S1-T2 read-only commands answer --json with one parseable object", async (
   const settings = await isolatedSettings();
   try {
     await runCli(repo, ["init"], settings.env);
+    // `listen` reads lsof, which only exists on macOS; on Linux it answers with
+    // a JSON error and exit 2, which is correct behavior, not a parse failure.
     const cases: { args: string[] }[] = [
       { args: ["next", "--json"] },
       { args: ["status", "--json"] },
-      { args: ["listen", "--json"] },
+      ...(process.platform === "darwin" ? [{ args: ["listen", "--json"] }] : []),
       { args: ["timeline", "--json"] },
       { args: ["atoms", "--json"] },
       { args: ["explain", "daily", "--json"] },

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,23 @@ import { cleanup, makeRepo } from "./helpers.js";
 
 const REPO = process.cwd();
 const BIN = path.join(REPO, "bin", "latch");
+
+/**
+ * A packaged layout needs a real dist/. CI runs tests before building, so make
+ * one on demand instead of depending on a previous local build.
+ */
+async function ensureDist(): Promise<void> {
+  try {
+    await fs.stat(path.join(REPO, "dist", "cli", "run.js"));
+    return;
+  } catch {
+    /* build it */
+  }
+  execFileSync(path.join(REPO, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.server.json"], {
+    cwd: REPO,
+    stdio: "ignore",
+  });
+}
 
 function runBin(file: string, args: string[], cwd: string): Promise<{
   code: number;
@@ -39,6 +56,8 @@ test("S1-T1 the same bin serves a source checkout and a packaged layout", async 
   const source = await runBin(BIN, ["--version"], os.tmpdir());
   assert.equal(source.code, 0, source.stderr);
   assert.match(source.stdout, /^latch \d+\.\d+\.\d+/);
+
+  await ensureDist();
 
   // A packaged install has no cli/ and no node_modules/tsx; only dist/.
   const pkg = await fs.mkdtemp(path.join(os.tmpdir(), "latch-pkg-"));
