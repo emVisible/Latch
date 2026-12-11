@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    # Linux is enough: the steps here never touch the lsof-based `latch listen`.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Same script a developer runs locally; adds the packaged-install check.
+      - run: bash scripts/ci.sh --smoke
+
+      - name: docs index and links
+        run: bash scripts/check-docs.sh

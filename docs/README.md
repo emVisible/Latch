@@ -25,6 +25,7 @@
 | [blueprint-v6d.md](blueprint-v6d.md) | doctor 检测过期 hook |
 | [blueprint-v6e.md](blueprint-v6e.md) | migrate / sync 的 CLI 接线 |
 | [blueprint-v6f.md](blueprint-v6f.md) | 文档归档与索引 |
+| [blueprint-v6g.md](blueprint-v6g.md) | D：CI 守门（`check --json`、ci 脚本、工作流） |
 
 ## 历史（docs/archive/）
 

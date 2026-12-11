@@ -220,6 +220,36 @@ latch bot next
 
 退出码：`0` 通过 / `1` 被闩住 / `2` 编译失败 / `3` 快照或原子不可用 / `4` 超出 `maxRounds` / `5` 等待 slot。
 
+## 在 CI 里用 Latch
+
+**Latch 自己**：`.github/workflows/ci.yml` 在 push 与 PR 上跑同一个本地入口——
+
+```bash
+bash scripts/ci.sh --smoke    # typecheck + 测试 + 安装冒烟
+bash scripts/check-docs.sh    # 文档索引与链接
+```
+
+**目标仓库**：Latch 会把仓库当前 diff 当成要审的改动，所以 CI 里要给它 PR 的范围，而不是 worktree。
+
+```yaml
+# 先让 runner 有 latch（目前以 tarball 分发，或从你的内部产物安装）
+- run: npm i -g ./latch-<version>.tgz
+- run: latch route change-discipline --window range:origin/main...HEAD --json
+```
+
+退出码：
+
+| 码 | 含义 | CI 里怎么处理 |
+| --- | --- | --- |
+| 0 | 通过 | 放行 |
+| 1 | 被拦住（纪律/契约/地图） | 失败，日志里有一行「下一步」 |
+| 2 | 编译失败或配置错误（缺 `latch.json`、旧格式、坏 JSON） | 失败 |
+| 3 | 快照或原子不可用 | 失败 |
+| 4 | 超出 maxRounds | 失败，通常说明路由有循环 |
+| 5 | 等待 slot | 失败，除非你在 CI 里预先把 slot 答好 |
+
+`--json` 给机器读；人读的日志在 stdout 之外不要依赖。
+
 ## 目录
 
 ```text

@@ -90,7 +90,7 @@ const COMMAND_HELP: Record<
   daily: { usage: "daily [--cwd <repo>] [--window <w>]", flags: ["cwd", "window"], aliasOf: "route daily", note: "日常入口：契约 →（启用时）改动纪律 → 地图。退出码即结论。" },
   next: { usage: "next [--cwd <repo>] [--json]", flags: ["cwd", "json"], note: "只给一个下一步。" },
   route: { usage: "route <name> [--cwd <repo>] [--window <w>] [--check] [--print] [--json]", flags: ["cwd", "window", "check", "print", "json"] },
-  check: { usage: "check <name>", note: "编译体检并写入 linkmap.json。" },
+  check: { usage: "check <name> [--json]", flags: ["json"], note: "编译体检。默认写入 linkmap.json；--json 只读，给 CI。" },
   explain: { usage: "explain <name> [--cwd] [--window] [--json]", flags: ["cwd", "window", "json"], note: "打印原子真值与各阶段命中的 link。" },
   slot: { usage: "slot <route> <slot>=pass|fail [--cwd] [--window]", flags: ["cwd", "window"], note: "回答具名 slot。绑定 snapshotHash / routeHash / atomsHash。" },
   run: { usage: "run <domain> [--cwd <repo>] [--window <w>] [--emit-read]", flags: ["cwd", "window", "emit-read"], note: "单域调试；slot 未答即失败。" },
@@ -460,7 +460,23 @@ async function cmdRoute(args: Args): Promise<number> {
 async function cmdCheck(args: Args): Promise<number> {
   const name = args.positional[0];
   if (!name) return 2;
-  const { report, linkmapWritten } = await checkRoute(name, { write: true });
+  // `--json` is the CI/read-only mode: asking "does it compile" must not rewrite
+  // a tracked artifact on every run. Text mode keeps its historical behavior.
+  const { report, linkmapWritten } = await checkRoute(name, {
+    write: !flag(args.flags, "json"),
+  });
+  if (flag(args.flags, "json")) {
+    // Field names are a contract; the heavy masks/linkmap stay out so a failing
+    // compile does not flood a log with tables.
+    output(
+      JSON.stringify(
+        { ok: report.ok, route: report.route, issues: report.issues, linkmapWritten },
+        null,
+        2,
+      ),
+    );
+    return report.ok ? 0 : 2;
+  }
   output(formatCompileReport(report));
   if (linkmapWritten) output(`已写入 linkmap.json`);
   return report.ok ? 0 : 2;
