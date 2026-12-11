@@ -46,6 +46,7 @@ import {
   readConfig,
   readConfigState,
 } from "../shared/config.js";
+import { ConfigError } from "../shared/config.js";
 import { applySync, planSync, setHookProvider } from "../shared/sync.js";
 import { HOOK_PROVIDERS, type HookProvider } from "../shared/schema.js";
 import { loopView } from "../shared/loopView.js";
@@ -1677,6 +1678,11 @@ main()
     }
     // A missing or legacy manifest is a configuration error, not a crash.
     if (e instanceof Error && (e.message === MISSING_CONFIG_HINT || e.message === LEGACY_CONFIG_HINT)) {
+      console.error(e.message);
+      process.exit(2);
+    }
+    // Broken JSON in a manifest or policy file is a configuration error too.
+    if (e instanceof ConfigError) {
       console.error(e.message);
       process.exit(2);
     }
