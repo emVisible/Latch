@@ -3,7 +3,13 @@ import path from "node:path";
 import { atomNames, loadAtomRegistry } from "./atoms.js";
 import { cardProblems, listCards } from "./card.js";
 import { listDomains, readDomain } from "./domain.js";
-import { hookStatus, installedProviders } from "./hooks.js";
+import {
+  HOOK_TEMPLATE_VERSION,
+  hookFileFor,
+  hookFileVersion,
+  hookStatus,
+  installedProviders,
+} from "./hooks.js";
 import { cwdFlag } from "./lease.js";
 import { LATCH_ROOT } from "./paths.js";
 import { hashRoute } from "./linkmap.js";
@@ -134,6 +140,23 @@ export async function runDoctorReport(
       for (const provider of installed) {
         if (!declared.includes(provider)) {
           lines.push(`    --  target ${target.id} hook ${provider}：已安装但清单未声明（latch sync 会移除）`);
+        }
+      }
+      // Presence is not freshness: an old generated script still runs, just not
+      // the gate the reader thinks it runs.
+      for (const provider of installed) {
+        const rel = hookFileFor(provider);
+        try {
+          const text = await fs.readFile(path.join(target.path, rel), "utf8");
+          const version = hookFileVersion(text);
+          if (version !== HOOK_TEMPLATE_VERSION) {
+            note(
+              false,
+              `target ${target.id} hook ${provider}：脚本过期（${version ?? "无版本标记"}，当前 ${HOOK_TEMPLATE_VERSION}），运行 latch sync --write`,
+            );
+          }
+        } catch {
+          note(false, `target ${target.id} hook ${provider}：读不到 ${rel}`);
         }
       }
     }
