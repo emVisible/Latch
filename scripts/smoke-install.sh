@@ -20,6 +20,15 @@ npm pack --silent --pack-destination "$tmp" >/dev/null
 tgz="$(find "$tmp" -maxdepth 1 -name 'latch-*.tgz' -print -quit)"
 [ -n "$tgz" ] || { say "打包失败：没有生成 tarball"; exit 1; }
 
+say "3/6 检查包内容"
+actual="$(tar -tzf "$tgz" | sed 's#^package/##' | cut -d/ -f1 | sort -u | tr '\n' ' ')"
+expected="README.md bin dist library package.json "
+if [ "$actual" != "$expected" ]; then
+  say "tarball 顶层内容不符：$actual"
+  say "期望：$expected"
+  exit 1
+fi
+
 say "3/6 安装到临时 prefix"
 prefix="$tmp/prefix"
 npm install -g --prefix "$prefix" "$tgz" >/dev/null 2>&1

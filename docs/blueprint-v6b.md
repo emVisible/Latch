@@ -73,3 +73,4 @@ Exit criterion：`bash scripts/smoke-install.sh` 退出 0，且 `npm test` 与 `
 
 - v1.0 2026-12-11 初稿：v6 阶段 B，四条任务。
 - v1.0 2026-12-11 确认：人类「forge」，C1 通过，开始执行。
+- v1.0 2026-12-11 Review：验收 3（包内容）此前只有人工检查 → smoke 加顶层白名单断言；手动 `npm pack` 可能带旧 dist → 加 `prepack` 构建，并把输出重定向以免污染 `--json`。
