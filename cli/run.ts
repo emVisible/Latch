@@ -47,10 +47,11 @@ import {
   readConfigState,
 } from "../shared/config.js";
 import { applySync, planSync, setHookProvider } from "../shared/sync.js";
-import { type HookProvider } from "../shared/hooks.js";
+import { HOOK_PROVIDERS, type HookProvider } from "../shared/schema.js";
 import { loopView } from "../shared/loopView.js";
 import { hooksDrifted, repoStatus } from "../shared/status.js";
 import { runMcpServer } from "../shared/mcp.js";
+import { hookExitCode, runHookEvent } from "../shared/hookExec.js";
 import {
   answerSlot,
   checkRoute,
@@ -97,6 +98,7 @@ const COMMAND_HELP: Record<
   exam: { usage: "exam <card> [--cwd]   |   exam draft <card> [--cwd]", flags: ["cwd"] },
   card: { usage: "card capture-naive <card> --source <path>   |   card promote <card>", flags: ["source", "cwd"] },
   mcp: { usage: "mcp", note: "stdio 上的 MCP 服务器。工具：next / status / check / explain / run。" },
+  hook: { usage: "hook exec [--stdin] [--route <name>] [--window <w>]", flags: ["stdin", "route", "window"], note: "客户端无关的门禁：读 stdin 的 JSON 事件，放行退 0，拦住退 2。默认路由 change-discipline。" },
   hooks: { usage: "hooks install|remove --target <id> [--route <name>] [--window <w>]", flags: ["target", "repo", "route", "window"], note: "声明 hooks 写进 latch.json，再按清单同步磁盘。" },
   bot: { usage: "bot next [--cwd <repo>]", flags: ["cwd"], note: "一轮只给一个下一步。stdout 先 JSON，再一行「下一步：」。" },
   decide: { usage: "decide --file <decision.json> | choose <d> <o> | adopt <id>|--main | speculate | reconcile | new", flags: ["file", "out", "rationale", "text", "predicted", "realized", "main", "cwd"], note: "记录决定与选项、采纳一条线。投影不是判定。" },
@@ -124,7 +126,9 @@ function helpFor(cmd: string): string {
   if (entry.flags?.length) lines.push(`flag：${entry.flags.map((f) => `--${f}`).join(" ")}`);
   if (entry.note) lines.push(entry.note);
   // `mcp` is a server the client launches; it takes repos per tool call, not --cwd.
-  if (cmd !== "mcp") lines.push("在别的目录里跑时加 --cwd <repo>；本命令默认作用于当前目录。");
+  if (cmd !== "mcp" && cmd !== "hook") {
+    lines.push("在别的目录里跑时加 --cwd <repo>；本命令默认作用于当前目录。");
+  }
   return lines.join("\n");
 }
 
@@ -167,6 +171,7 @@ function usage() {
   latch timeline [--json] [--verify]
   latch listen [--json] [--all]          谁在跑：端口 → 进程 → 工作树。只读
   latch mcp                               stdio MCP 服务器：next/status/check/explain/run
+  latch hook exec [--stdin]               客户端无关门禁：JSON 事件进，放行/拦住出
   latch what-if <route> [--k 1|2] [--json]
   投影：给定假设前提，编译表会走到哪些结局。不执行、不写回执
   latch projected <route> [--pin <atom>=true|false] [--slot <id>=pass|fail] [--json]
@@ -509,7 +514,7 @@ async function cmdHooks(args: Args): Promise<number> {
   // these providers and apply", so the next reader sees intent in latch.json
   // instead of having to infer it from files another tool owns.
   const enable = action === "install";
-  for (const provider of ["claude", "cursor", "git"] as HookProvider[]) {
+  for (const provider of HOOK_PROVIDERS) {
     await setHookProvider(target.path, provider, enable);
   }
   const result = await applySync(target.path, {
@@ -1317,6 +1322,28 @@ async function cmdProjected(args: Args): Promise<number> {
   return 0;
 }
 
+async function readStdinText(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function cmdHook(args: Args): Promise<number> {
+  if (args.positional[0] !== "exec") {
+    console.error("用法：latch hook exec [--stdin] [--route <name>] [--window <w>]");
+    return 2;
+  }
+  const raw = await readStdinText();
+  // Overrides are applied after parsing, never by re-encoding the event: a
+  // malformed event must still answer with one JSON object, not a stack trace.
+  const decision = await runHookEvent(raw.trim() ? raw : "{}", {
+    route: str(args.flags, "route") || undefined,
+    window: str(args.flags, "window") || undefined,
+  });
+  output(JSON.stringify(decision));
+  return hookExitCode(decision);
+}
+
 async function cmdMcp(): Promise<number> {
   // Protocol only on stdout. Anything else the CLI prints would break framing.
   return runMcpServer();
@@ -1600,6 +1627,8 @@ async function main(): Promise<number> {
       return cmdListen(args);
     case "mcp":
       return cmdMcp();
+    case "hook":
+      return cmdHook(args);
     case "migrate":
       return cmdMigrate(args);
     case "sync":

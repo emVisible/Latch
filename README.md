@@ -115,6 +115,34 @@ Web 默认落在 `/timeline`。它只有两个写入：记录决定、采纳选�
 opencode / Claude Code / Cursor 的 `mcpServers` 形状一致；具体配置文件位置看各自文档。
 工具可以显式传 `repo`，但只接受当前工作区或已登记仓库，其它路径会被拒绝。
 
+## 客户端无关的门禁
+
+不是每个 agent 都有 Claude/Cursor 那种 hook 协议。`latch hook exec` 只做一件事：从 stdin 读一个 JSON 事件，
+跑一条路由，用一个 JSON 对象和退出码回答。
+
+```bash
+printf '{"repo":"%s","tool":"bash"}' "$PWD" | latch hook exec --stdin
+```
+
+```json
+{ "allow": false, "exitCode": 1, "route": "change-discipline", "status": "blocked",
+  "linkId": "stop-discipline", "next": null, "log": ["..."] }
+```
+
+- 退出码：`0` 放行，`2` 拦住（含坏事件、仓库不在白名单、路由异常）。
+- 默认路由是 `change-discipline`。用 `daily` 当前置门禁会让每次工具调用都因「没有任务单」失败；
+  需要更严的仓库可以传 `"route": "daily"`。
+- `repo` 只接受当前工作区或已登记仓库，规则与 MCP 工具相同。
+
+opencode 适配器由清单声明，`latch sync --write` 生成 `.opencode/plugins/latch/index.ts`：
+
+```json
+{ "hooks": { "opencode": true } }
+```
+
+**未验证**：opencode 文档只写了 `execute.before` 可以检查/替换工具输入，没写回调抛错能否终止调用。
+所以生成器与命令都测过，但「真实 opencode 会被拦住」需要你亲手跑一次确认。
+
 ## 谁在跑
 
 多工作树多 agent 时，真正麻烦的不是端口被占，而是**进程活下来而你不知道**。`latch listen` 只读地对着机器做一次对账：

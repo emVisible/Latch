@@ -2,10 +2,8 @@ import fsSync from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { botNext } from "./bot.js";
-import { readConfigState } from "./config.js";
-import { gitRoot } from "./lease.js";
 import { LATCH_ROOT } from "./paths.js";
-import { loadSettings } from "./settings.js";
+import { resolveScopedRepo } from "./repoScope.js";
 import { repoStatus } from "./status.js";
 import {
   checkRoute,
@@ -105,50 +103,6 @@ class ToolError extends Error {
   }
 }
 
-function samePath(a: string, b: string): boolean {
-  // Compare real paths: /tmp is /private/tmp on macOS, and a raw string compare
-  // would call the caller's own workspace "unregistered".
-  try {
-    return fsSync.realpathSync(a) === fsSync.realpathSync(b);
-  } catch {
-    return path.resolve(a) === path.resolve(b);
-  }
-}
-
-/**
- * Which repo a tool call means.
- *
- * Explicit `repo` must be the caller's workspace or a registered target; a
- * missing `repo` means the workspace the agent started in. Anything else is
- * refused by name, so a stray path cannot make Latch read an unrelated tree.
- */
-async function resolveToolRepo(input: unknown): Promise<string> {
-  const requested = typeof input === "string" && input.trim() ? input.trim() : null;
-  const start = requested ? path.resolve(requested) : process.cwd();
-  const root = gitRoot(start);
-  const settings = await loadSettings();
-  const registered = settings.targets.map((t) => path.resolve(t.path));
-  const current = typeof settings.current === "string" ? path.resolve(settings.current) : null;
-  const workspace = gitRoot(process.cwd());
-  const allowed =
-    registered.some((p) => samePath(p, root)) ||
-    (current !== null && samePath(current, root)) ||
-    samePath(workspace, root);
-  if (!allowed) {
-    throw new ToolError(
-      `仓库未登记：${root}。先在这个目录运行 latch init，或改传当前工作区。`,
-    );
-  }
-  const state = await readConfigState(root);
-  if (state.state === "legacy") {
-    throw new ToolError(`这个仓库还是旧格式（latch.policy.json）：运行 latch migrate --write`);
-  }
-  if (state.state === "missing") {
-    throw new ToolError(`没有 latch.json：在该仓库运行 latch init`);
-  }
-  return root;
-}
-
 function argString(args: Record<string, unknown>, key: string): string | undefined {
   const value = args[key];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -160,18 +114,18 @@ async function callTool(
 ): Promise<{ text: string; isError: boolean }> {
   switch (name) {
     case "next": {
-      const repo = await resolveToolRepo(argString(args, "repo"));
+      const repo = await resolveScopedRepo(argString(args, "repo"));
       const result = await botNext(repo);
       return { text: JSON.stringify(result, null, 2), isError: false };
     }
     case "status": {
-      const repo = await resolveToolRepo(argString(args, "repo"));
+      const repo = await resolveScopedRepo(argString(args, "repo"));
       return { text: JSON.stringify(await repoStatus(repo), null, 2), isError: false };
     }
     case "check": {
       const route = argString(args, "route");
       if (!route) throw new ToolError("check 需要 route");
-      await resolveToolRepo(argString(args, "repo"));
+      await resolveScopedRepo(argString(args, "repo"));
       const result = await checkRoute(route, { write: false });
       return {
         text: JSON.stringify(
@@ -185,14 +139,14 @@ async function callTool(
     case "explain": {
       const route = argString(args, "route");
       if (!route) throw new ToolError("explain 需要 route");
-      const repo = await resolveToolRepo(argString(args, "repo"));
+      const repo = await resolveScopedRepo(argString(args, "repo"));
       const report = await explainRouteReport(route, repo, argString(args, "window") ?? "worktree");
       return { text: JSON.stringify(report, null, 2), isError: false };
     }
     case "run": {
       const route = argString(args, "route");
       if (!route) throw new ToolError("run 需要 route");
-      const repo = await resolveToolRepo(argString(args, "repo"));
+      const repo = await resolveScopedRepo(argString(args, "repo"));
       const result = await runRoute(route, repo, {
         window: argString(args, "window") ?? "worktree",
       });

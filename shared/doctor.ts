@@ -3,14 +3,14 @@ import path from "node:path";
 import { atomNames, loadAtomRegistry } from "./atoms.js";
 import { cardProblems, listCards } from "./card.js";
 import { listDomains, readDomain } from "./domain.js";
-import { hookStatus, installedProviders, type HookProvider } from "./hooks.js";
+import { hookStatus, installedProviders } from "./hooks.js";
 import { cwdFlag } from "./lease.js";
 import { LATCH_ROOT } from "./paths.js";
 import { hashRoute } from "./linkmap.js";
 import { scanMounts } from "./mount.js";
 import { readLinkmap, listRoutes, readRoute } from "./route.js";
 import { checkRoute } from "./routeRunner.js";
-import { validateDomain, validateMap, validateRoute, validateSettings } from "./schema.js";
+import { HOOK_PROVIDERS, validateDomain, validateMap, validateRoute, validateSettings } from "./schema.js";
 import { loadSettings } from "./settings.js";
 import { inspectPolicy } from "./snapshot.js";
 import { readConfig } from "./config.js";
@@ -121,7 +121,7 @@ export async function runDoctorReport(
     // nothing is on disk means the gate the reader believes in is not there.
     if (policy.state === "ok") {
       const config = await readConfig(target.path);
-      const declared = (["claude", "cursor", "git"] as HookProvider[]).filter(
+      const declared = HOOK_PROVIDERS.filter(
         (p) => config.hooks?.[p] === true,
       );
       const installed = await installedProviders(target.path);

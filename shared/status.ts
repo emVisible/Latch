@@ -1,6 +1,7 @@
 import path from "node:path";
 import { readConfig } from "./config.js";
-import { installedProviders, type HookProvider } from "./hooks.js";
+import { installedProviders } from "./hooks.js";
+import { HOOK_PROVIDERS, type HookProvider } from "./schema.js";
 import { loopView } from "./loopView.js";
 import { CONFIG_FILE } from "./config.js";
 import type { LatchConfig } from "./schema.js";
@@ -24,7 +25,7 @@ export type RepoStatus = {
 export async function repoStatus(repo: string): Promise<RepoStatus> {
   const config = await readConfig(repo);
   const installed = await installedProviders(repo);
-  const declared = (["claude", "cursor", "git"] as HookProvider[]).filter(
+  const declared = HOOK_PROVIDERS.filter(
     (provider) => config.hooks?.[provider] === true,
   );
   const view = await loopView(repo);

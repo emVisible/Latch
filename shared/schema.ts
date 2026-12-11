@@ -276,10 +276,15 @@ export function canonicalPolicy(value: LatchPolicy): LatchPolicy {
  * Everything the tool writes while running lives under `.latch/` instead — see
  * docs/v5-manifest.md, "入库文件不能被工具写".
  */
+/** One list, one truth: validation, sync, doctor and status all read this. */
+export const HOOK_PROVIDERS = ["claude", "cursor", "git", "opencode"] as const;
+export type HookProvider = (typeof HOOK_PROVIDERS)[number];
+
 export type LatchHooks = {
   claude?: boolean;
   cursor?: boolean;
   git?: boolean;
+  opencode?: boolean;
 };
 
 export type LatchConfig = {
@@ -318,14 +323,14 @@ export function validateConfig(value: unknown): string[] {
     if (!isRecord(value.hooks)) {
       issues.push("latch.json hooks: 必须是对象");
     } else {
-      for (const key of ["claude", "cursor", "git"] as const) {
+      for (const key of HOOK_PROVIDERS) {
         const flag = value.hooks[key];
         if (flag !== undefined && typeof flag !== "boolean") {
           issues.push(`latch.json hooks.${key}: 必须是布尔值`);
         }
       }
       for (const key of Object.keys(value.hooks)) {
-        if (!["claude", "cursor", "git"].includes(key)) {
+        if (!(HOOK_PROVIDERS as readonly string[]).includes(key)) {
           issues.push(`latch.json hooks.${key}: 未知的 hook 提供方`);
         }
       }
@@ -353,7 +358,7 @@ export function canonicalConfig(value: LatchConfig): LatchConfig {
   }
   if (value.hooks) {
     const hooks: LatchHooks = {};
-    for (const key of ["claude", "cursor", "git"] as const) {
+    for (const key of HOOK_PROVIDERS) {
       if (value.hooks[key] !== undefined) hooks[key] = value.hooks[key];
     }
     if (Object.keys(hooks).length) config.hooks = hooks;

@@ -1,11 +1,6 @@
-import {
-  installHooks,
-  installedProviders,
-  removeHooks,
-  type HookProvider,
-} from "./hooks.js";
+import { installHooks, installedProviders, removeHooks } from "./hooks.js";
 import { readConfig, updateConfig } from "./config.js";
-import type { LatchConfig, LatchHooks } from "./schema.js";
+import { HOOK_PROVIDERS, type HookProvider, type LatchConfig, type LatchHooks } from "./schema.js";
 
 /**
  * `latch sync`: make the disk match the manifest.
@@ -19,7 +14,7 @@ import type { LatchConfig, LatchHooks } from "./schema.js";
  * only way it touches another tool's config files.
  */
 
-export const HOOK_PROVIDERS: HookProvider[] = ["claude", "cursor", "git"];
+export { HOOK_PROVIDERS };
 
 export type SyncPlan = {
   repo: string;
