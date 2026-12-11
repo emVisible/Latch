@@ -11,6 +11,8 @@ Latch（闩）是一个本地技能库控制台。它只管两件事：技能从
 > 2026-12-07：v4 把门禁放进「决定 → 选项 → 投影 → 采纳 → 现实」的分支时间线，见 [docs/v4-branching.md](docs/v4-branching.md)。投影不是判定；只有真实 run 有判定权。
 
 > 2026-12-10：v5 收口配置面。一个仓库 = `latch.json`（入库）+ `.latch/`（本地），本机登记在 `~/.config/latch/config.json`。缺失或旧格式一律拒绝，见 [docs/v5-manifest.md](docs/v5-manifest.md)。
+>
+> 2026-12-10：v6 方向改为可达性优先——先可安装，再 agent 接入，最后 CI/受管启动；本仓库先吃自己的狗粮，见 [docs/v6-roadmap.md](docs/v6-roadmap.md)。
 
 ## 名字与标记
 

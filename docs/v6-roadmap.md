@@ -114,7 +114,40 @@ D 放最后，因为它依赖前面三者提供的稳定命令面与安装形态
 
 在没有这两个数据之前动时间线，是在为不存在的流程写代码。
 
-## 6. 待定
+## 6. 已定：自己先吃
+
+本仓库已经加上 `latch.json` 与 `AGENTS.md`，`daily` 会跑在自己身上。第一次完整跑通的记录：
+
+```text
+latch task open --intent "方向规划" --durability once --writable PLAN.md
+latch map "方向规划"          → docs/v6-roadmap.md · 读方向规划
+latch session open --target latch
+latch session step --at docs/v6-roadmap.md ... --observe 读方向规划
+latch prove --evidence docs/v6-roadmap.md
+latch daily                   → 退出码 5，等 style-drift
+latch slot daily style-drift=pass
+latch daily                   → 退出码 0 · passed
+```
+
+### 第一次实测暴露的四件事
+
+1. **半初始化**：本机配置父目录不存在时 `addTarget` 写失败，`latch.json` 和 `AGENTS.md`
+   已经落盘。已修（`writeSettings` 先 `mkdir`），并补了测试。
+2. **`target` 有三个意思**：注册仓库的 id、`session` 的 target、地图的 app 名。第一次跑
+   我把 `--target planning`（条目 id）传给 session，而 snapshot 比的是地图名 `latch`，
+   结果 `claim.unresolved` 一直为真。这是 A 阶段该收口的命名问题。
+3. **`prove` 靠 task intent 找地图**：intent 写成「在 PLAN 记 v6 方向」时匹配不到
+   alias「方向」，`prove` 直接 miss。按 evidence 路径定位更可靠。
+4. **地图是入场费**：没有对应的地图条目，daily 会在 `map/miss` 停住。对代码仓库来说，
+   这意味着每次要碰新功能，先得写一条 location/observe。这是 dogfood 的主要摩擦点。
+
+### 对阶段 A 的补充
+
+- 统一 `target` 的三个含义（建议：仓库用 `repo`，会话用 `app`，地图条目只用 `id`）。
+- `prove` 在 intent 未命中时回退到 `--at` 或 evidence 路径，不再直接 miss。
+- `doctor` 对自己也跑一遍：清单、地图条目、hook 声明与实装是否一致。
+
+## 7. 待定
 
 1. **发行范围**：公开 npm / 私有 tarball / 只本机。决定 B 的验收线是「别人能装」还是「我换机能装」。
 2. **C 的第一步**：MCP server 还是先加 hook provider。前者省 agent 的解析，后者让门禁不可绕过。
