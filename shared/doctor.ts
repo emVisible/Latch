@@ -3,18 +3,32 @@ import path from "node:path";
 import { atomNames, loadAtomRegistry } from "./atoms.js";
 import { cardProblems, listCards } from "./card.js";
 import { listDomains, readDomain } from "./domain.js";
-import { hookStatus } from "./hooks.js";
+import { hookStatus, installedProviders, type HookProvider } from "./hooks.js";
 import { cwdFlag } from "./lease.js";
 import { hashRoute } from "./linkmap.js";
 import { scanMounts } from "./mount.js";
 import { readLinkmap, listRoutes, readRoute } from "./route.js";
 import { checkRoute } from "./routeRunner.js";
-import { validateDomain, validateRoute, validateSettings } from "./schema.js";
+import { validateDomain, validateMap, validateRoute, validateSettings } from "./schema.js";
 import { loadSettings } from "./settings.js";
 import { inspectPolicy } from "./snapshot.js";
+import { readConfig } from "./config.js";
+import { repoLatch } from "./paths.js";
 import { listSkills, readSkill } from "./skill.js";
 
-export async function runDoctor(options: { cardsRoot?: string } = {}): Promise<string> {
+export type DoctorReport = {
+  ok: boolean;
+  problems: number;
+  lines: string[];
+};
+
+/**
+ * Structured doctor. `runDoctor` keeps returning text so existing callers and
+ * tests do not change; `--json` reads this instead of re-parsing the text.
+ */
+export async function runDoctorReport(
+  options: { cardsRoot?: string } = {},
+): Promise<DoctorReport> {
   const lines: string[] = ["Latch · doctor", ""];
   let problems = 0;
   const note = (ok: boolean, text: string) => {
@@ -93,6 +107,41 @@ export async function runDoctor(options: { cardsRoot?: string } = {}): Promise<s
     if (policy.state === "legacy") {
       lines.push(`    下一步：latch migrate --write${cwdFlag(target.path)}`);
     }
+    // Declared vs installed. A manifest that says `hooks.claude: true` while
+    // nothing is on disk means the gate the reader believes in is not there.
+    if (policy.state === "ok") {
+      const config = await readConfig(target.path);
+      const declared = (["claude", "cursor", "git"] as HookProvider[]).filter(
+        (p) => config.hooks?.[p] === true,
+      );
+      const installed = await installedProviders(target.path);
+      for (const provider of declared) {
+        note(
+          installed.includes(provider),
+          `target ${target.id} hook ${provider}：${installed.includes(provider) ? "已安装" : "声明了但未安装，运行 latch sync --write"}`,
+        );
+      }
+      for (const provider of installed) {
+        if (!declared.includes(provider)) {
+          lines.push(`    --  target ${target.id} hook ${provider}：已安装但清单未声明（latch sync 会移除）`);
+        }
+      }
+    }
+
+    // The map is local state, but an invalid one makes daily stop at map/miss
+    // for a reason nobody can see without this check.
+    try {
+      const parsed = JSON.parse(await fs.readFile(repoLatch(target.path, "map.json"), "utf8")) as unknown;
+      const issues = validateMap(parsed);
+      note(issues.length === 0, `target ${target.id} 地图：${issues.length ? issues[0] : "结构合法"}`);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+        lines.push(`    --  target ${target.id} 地图：尚未创建（latch map add）`);
+      } else {
+        note(false, `target ${target.id} 地图：${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+
     for (const skill of skills) {
       const [status] = await scanMounts(skill, [target]);
       if (!status.exists) continue;
@@ -131,5 +180,9 @@ export async function runDoctor(options: { cardsRoot?: string } = {}): Promise<s
   }
 
   lines.push("", problems === 0 ? "结论：无阻塞项" : `结论：${problems} 项需要处理`);
-  return lines.join("\n");
+  return { ok: problems === 0, problems, lines };
+}
+
+export async function runDoctor(options: { cardsRoot?: string } = {}): Promise<string> {
+  return (await runDoctorReport(options)).lines.join("\n");
 }

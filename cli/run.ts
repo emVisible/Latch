@@ -12,7 +12,7 @@ import { addMapEntry, MAP_ADD_PROMPTS, readMapForRepo, resolveMap, writeResoluti
 import { MODULE_CONST_CASES, validateMap, validateTask, type ModuleConstCase, type TaskDocument } from "../shared/schema.js";
 import { writeTaskFile } from "../shared/snapshot.js";
 import { compileAlwaysApplyRule, readDomain } from "../shared/domain.js";
-import { runDoctor } from "../shared/doctor.js";
+import { runDoctorReport } from "../shared/doctor.js";
 import { installHooks } from "../shared/hooks.js";
 import { formatCompileReport } from "../shared/linkmap.js";
 import { collectSnapshot } from "../shared/snapshot.js";
@@ -53,9 +53,69 @@ import {
   answerSlot,
   checkRoute,
   explainRoute,
+  explainRouteReport,
   routeSummary,
+  routeSummaryReport,
   runRoute,
 } from "../shared/routeRunner.js";
+
+/**
+ * Per-command help, one source for `latch <cmd> --help` and for `help all`.
+ *
+ * The table is deliberately data, not prose: a test walks it and runs each
+ * command's `--help`, so a stale entry fails the suite instead of misleading an
+ * agent at 2am.
+ */
+const COMMAND_HELP: Record<
+  string,
+  { usage: string; flags?: string[]; aliasOf?: string; note?: string }
+> = {
+  init: { usage: "init [--cwd <repo>] [--case screaming-snake|camel|off]", flags: ["cwd", "case"], note: "写 latch.json、补 AGENTS.md、登记本机配置。不装 hook。" },
+  status: { usage: "status [--cwd <repo>] [--json]", flags: ["cwd", "json"], note: "只读：清单、纪律、hook 声明与实装、下一步。" },
+  sync: { usage: "sync [--write] [--cwd <repo>] [--route <name>] [--window <w>]", flags: ["write", "cwd", "route", "window"], note: "按 latch.json 的 hooks 对齐磁盘。默认只预演。" },
+  migrate: { usage: "migrate [--write] [--cwd <repo>]", flags: ["write", "cwd"], note: "旧 latch.policy.json → latch.json。默认只预演。" },
+  use: { usage: "use [<path>]", note: "把仓库设为本机默认目标；省略路径即当前目录。" },
+  target: { usage: "target add [<path>] [--id <id>] [--skill-dir <dir>]", flags: ["id", "skill-dir"], note: "登记仓库，不初始化。" },
+  task: { usage: 'task "<要做什么>" --once|--lasting [--writable <path>] [--fact <文字> --source <path>]', flags: ["once", "lasting", "writable", "fact", "source", "cwd", "window"] },
+  "task open": { usage: 'task open --intent <text> --durability once|lasting [--writable <path>] [--fact <text> --source <path> --sha256 <hex>]', flags: ["intent", "durability", "writable", "fact", "source", "sha256", "cwd"] },
+  "task check": { usage: "task check [--cwd <repo>] [--window <w>]", flags: ["cwd", "window"] },
+  map: { usage: 'map "<说法>"   或   map <app> --query <text>', flags: ["query", "cwd"], note: "把一句说法解析到地图条目。" },
+  "map add": { usage: "map add [--id <id> --aliases <a,b> --location <path> --observe <text>]", flags: ["id", "aliases", "location", "observe", "cwd"], note: "给仓库地图加一条。缺字段且是 TTY 会交互询问。" },
+  prove: { usage: "prove --evidence <file> [--at <location>] [--app <app>] [--position <位置>] [--observe <文字>]", flags: ["evidence", "at", "app", "target", "position", "observe", "cwd"], note: "记录一条现场证据。地图未命中时按 --at 或证据路径回退定位。" },
+  session: { usage: "session open|step|end --app <app> --at <location> --position <位置> --observe <文字> --evidence <文件>", flags: ["app", "target", "at", "position", "observe", "evidence", "cwd"], note: "现场核对。--app 是地图的 app 名；--target 是旧名。" },
+  daily: { usage: "daily [--cwd <repo>] [--window <w>]", flags: ["cwd", "window"], aliasOf: "route daily", note: "日常入口：契约 →（启用时）改动纪律 → 地图。退出码即结论。" },
+  next: { usage: "next [--cwd <repo>] [--json]", flags: ["cwd", "json"], note: "只给一个下一步。" },
+  route: { usage: "route <name> [--cwd <repo>] [--window <w>] [--check] [--print] [--json]", flags: ["cwd", "window", "check", "print", "json"] },
+  check: { usage: "check <name>", note: "编译体检并写入 linkmap.json。" },
+  explain: { usage: "explain <name> [--cwd] [--window] [--json]", flags: ["cwd", "window", "json"], note: "打印原子真值与各阶段命中的 link。" },
+  slot: { usage: "slot <route> <slot>=pass|fail [--cwd] [--window]", flags: ["cwd", "window"], note: "回答具名 slot。绑定 snapshotHash / routeHash / atomsHash。" },
+  run: { usage: "run <domain> [--cwd <repo>] [--window <w>] [--emit-read]", flags: ["cwd", "window", "emit-read"], note: "单域调试；slot 未答即失败。" },
+  rule: { usage: "rule <domain> [--write --target <id>] [--route <name>]", flags: ["write", "target", "route"], note: "打印或写入说明层规则，必须点名路由。" },
+  atoms: { usage: "atoms [--cwd] [--window] [--json]", flags: ["cwd", "window", "json"], note: "打印当前快照的原子真值。" },
+  exam: { usage: "exam <card> [--cwd]   |   exam draft <card> [--cwd]", flags: ["cwd"] },
+  card: { usage: "card capture-naive <card> --source <path>   |   card promote <card>", flags: ["source", "cwd"] },
+  hooks: { usage: "hooks install|remove --target <id> [--route <name>] [--window <w>]", flags: ["target", "repo", "route", "window"], note: "声明 hooks 写进 latch.json，再按清单同步磁盘。" },
+  bot: { usage: "bot next [--cwd <repo>]", flags: ["cwd"], note: "一轮只给一个下一步。stdout 先 JSON，再一行「下一步：」。" },
+  decide: { usage: "decide --file <decision.json> | choose <d> <o> | adopt <id>|--main | speculate | reconcile | new", flags: ["file", "out", "rationale", "text", "predicted", "realized", "main", "cwd"], note: "记录决定与选项、采纳一条线。投影不是判定。" },
+  timeline: { usage: "timeline [--cwd <repo>] [--json] [--verify]", flags: ["cwd", "json", "verify"], note: "看分支时间线；--verify 校验哈希链。" },
+  listen: { usage: "listen [--json] [--all]", flags: ["json", "all"], note: "谁在跑：端口 → 进程 → 工作树。只读。" },
+  doctor: { usage: "doctor [--json]", flags: ["json"], note: "挂载、hook、编译、规范、清单、地图体检。" },
+  "what-if": { usage: "what-if <route> [--cwd] [--k 1|2] [--json]", flags: ["cwd", "k", "json"], note: "翻一个原子，看最近的替代结局。不执行、不写回执。" },
+  projected: { usage: "projected <route> [--pin <atom>=true|false] [--slot <id>=pass|fail] [--json]", flags: ["pin", "slot", "json"], note: "给定假设，编译表会走到哪些结局。" },
+  summary: { usage: "summary <route> [--json]", flags: ["json"], note: "打印一条路由的编译摘要。" },
+  help: { usage: "help [all|<command>]", note: "打印总表；带命令名时等同该命令的 --help。" },
+};
+
+function helpFor(cmd: string): string {
+  const entry = COMMAND_HELP[cmd];
+  if (!entry) return "";
+  const lines = [`用法：latch ${entry.usage}`];
+  if (entry.aliasOf) lines.push(`别名：等价于 latch ${entry.aliasOf}`);
+  if (entry.flags?.length) lines.push(`flag：${entry.flags.map((f) => `--${f}`).join(" ")}`);
+  if (entry.note) lines.push(entry.note);
+  lines.push("在别的目录里跑时加 --cwd <repo>；本命令默认作用于当前目录。");
+  return lines.join("\n");
+}
 
 function usage() {
   console.log(`Latch CLI · 静态域与链路路由
@@ -130,7 +190,9 @@ function usageShort() {
   latch daily
   latch help all    打印维护命令
 
-  在别的目录里跑时再加 --cwd <repo>。`);
+  在别的目录里跑时再加 --cwd <repo>。
+  latch <命令> --help    看单个命令的用法与 flag
+  latch --version        版本`);
 }
 
 type Args = { positional: string[]; flags: Record<string, string | boolean> };
@@ -173,6 +235,19 @@ function str(flags: Args["flags"], key: string, fallback = ""): string {
  */
 function repoDir(flags: Args["flags"]): string {
   return gitRoot(path.resolve(str(flags, "cwd") || process.cwd()));
+}
+
+/**
+ * `--target` used to mean two different things depending on the command: a
+ * session's map app, and a registered repo id. Both now have a name of their
+ * own; `--target` stays as the deprecated alias so old scripts keep working.
+ */
+function appFlag(flags: Args["flags"]): string {
+  return str(flags, "app") || str(flags, "target");
+}
+
+function repoIdFlag(flags: Args["flags"]): string {
+  return str(flags, "repo") || str(flags, "target");
 }
 
 /** Like repoDir, but refuses a repo that has no valid `latch.json`. */
@@ -237,8 +312,9 @@ export async function resolveRepo(flags: Args["flags"], cwd: string): Promise<st
 async function printNext(repo: string, asJson: boolean): Promise<number> {
   const result = await botNext(repo);
   if (asJson) {
+    // Pure JSON: mixing a human line into machine output makes callers parse
+    // stdout by line number. `latch bot next` keeps the two-line protocol.
     output(JSON.stringify(result));
-    output(`下一步：${result.next}`);
     return result.exitCode;
   }
   const why =
@@ -319,9 +395,9 @@ async function cmdRule(args: Args): Promise<number> {
     process.stdout.write(text);
     return 0;
   }
-  const targetId = str(args.flags, "target");
+  const targetId = repoIdFlag(args.flags);
   if (!targetId) {
-    console.error("--write 需要 --target");
+    console.error("--write 需要 --repo（或旧名 --target）");
     return 2;
   }
   const settings = await loadSettings();
@@ -375,13 +451,13 @@ async function cmdCheck(args: Args): Promise<number> {
 async function cmdExplain(args: Args): Promise<number> {
   const name = args.positional[0];
   if (!name) return 2;
-  output(
-    await explainRoute(
-      name,
-      path.resolve(str(args.flags, "cwd", process.cwd())),
-      str(args.flags, "window", "worktree"),
-    ),
-  );
+  const cwd = path.resolve(str(args.flags, "cwd", process.cwd()));
+  const window = str(args.flags, "window", "worktree");
+  if (flag(args.flags, "json")) {
+    output(JSON.stringify(await explainRouteReport(name, cwd, window), null, 2));
+    return 0;
+  }
+  output(await explainRoute(name, cwd, window));
   return 0;
 }
 
@@ -410,7 +486,7 @@ async function cmdHooks(args: Args): Promise<number> {
     console.error("用法：latch hooks install|remove --target <id> [--route <name>]");
     return 2;
   }
-  const targetId = str(args.flags, "target");
+  const targetId = repoIdFlag(args.flags);
   const settings = await loadSettings();
   const target = settings.targets.find((t) => t.id === targetId);
   if (!target) {
@@ -535,6 +611,26 @@ async function cmdAtoms(args: Args): Promise<number> {
   const snapshot = await collectSnapshot(cwd, window);
   const { atoms } = await loadAtomRegistry();
   const evaluation = evaluateAtoms(Object.keys(atoms), snapshot, atoms);
+  if (flag(args.flags, "json")) {
+    const values: Record<string, { value: boolean; hits: string[] }> = {};
+    for (const name of Object.keys(atoms)) {
+      values[name] = { value: evaluation.values[name] === true, hits: evaluation.hits[name] ?? [] };
+    }
+    output(
+      JSON.stringify(
+        {
+          window: snapshot.window,
+          snapshotHash: snapshot.hash,
+          gitHead: snapshot.gitHead,
+          changedPaths: snapshot.changedPaths,
+          atoms: values,
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  }
   const lines = [
     `Latch · atoms`,
     `window=${snapshot.window} snapshotHash=${snapshot.hash}`,
@@ -793,12 +889,12 @@ async function cmdSession(args: Args): Promise<number> {
   const cwd = await managedDir(args.flags);
   try {
     if (action === "open") {
-      const doc = await openSession(path.resolve(cwd), str(args.flags, "target"));
+      const doc = await openSession(path.resolve(cwd), appFlag(args.flags));
       output(`会话已打开：${doc.target}`);
       return 0;
     }
     if (action === "step") {
-      const target = str(args.flags, "target");
+      const target = appFlag(args.flags);
       const step = await addSessionStep(
         path.resolve(cwd),
         str(args.flags, "at"),
@@ -822,7 +918,7 @@ async function cmdSession(args: Args): Promise<number> {
     return e instanceof SessionError ? 2 : 1;
   }
   console.error(
-    "用法：latch session open --target <app> | step --at <location> --position <位置> --observe <文字> --evidence <文件> | end   （在当前目录；或用 --cwd <repo>）",
+    "用法：latch session open|step|end --app <app> [--at <location> --position <位置> --observe <文字> --evidence <文件>]   （--app 旧名为 --target）",
   );
   return 2;
 }
@@ -835,7 +931,7 @@ async function cmdProve(args: Args): Promise<number> {
     return 2;
   }
   let at = str(args.flags, "at");
-  let target = str(args.flags, "target") || "desk";
+  let target = appFlag(args.flags) || "desk";
   let observe = str(args.flags, "observe");
   let position = str(args.flags, "position");
   if (!at) {
@@ -852,22 +948,53 @@ async function cmdProve(args: Args): Promise<number> {
       return 2;
     }
     const resolved = resolveMap(map, task.intent);
-    const entry =
+    let entry =
       resolved.state === "hit"
         ? map.entries.find((item) => item.id === resolved.entryIds[0])
         : undefined;
-    if (resolved.state !== "hit" || !entry?.location) {
-      console.error(resolved.state === "hit" ? "miss" : resolved.state);
-      return 1;
+    // Intent is a sentence someone wrote; the evidence path is a fact. When the
+    // sentence misses, locate the entry by the file being proven before giving
+    // up — that was the failure mode when dogfooding on this repo.
+    // Ambiguity is a different failure: two entries claim the intent, and
+    // evidence must not silently break the tie.
+    let locatedBy = "intent";
+    if (!entry?.location && resolved.state === "miss") {
+      const want = new Set(
+        [evidence, str(args.flags, "at")]
+          .filter(Boolean)
+          .map((p) => path.normalize(p).replace(/^\.\//, "")),
+      );
+      const byPath = map.entries.find(
+        (item) => item.location && want.has(path.normalize(item.location).replace(/^\.\//, "")),
+      );
+      if (byPath) {
+        entry = byPath;
+        locatedBy = "evidence";
+      }
+    }
+    if (!entry?.location) {
+      // Ambiguity is not a miss: say which state it is, and keep exit 1.
+      if (resolved.state === "ambiguous") {
+        console.error("ambiguous");
+        return 1;
+      }
+      console.error(
+        `地图未命中：intent「${task.intent}」与证据路径都不匹配任何条目。` +
+          `先 latch map add，或用 --at <location> 显式指定。`,
+      );
+      return 2;
     }
     at = entry.location;
     target = map.name;
     if (!observe) observe = entry.observe;
     if (!position) position = entry.location;
+    if (locatedBy === "evidence") {
+      output(`按证据路径定位到 ${entry.id}（intent 未命中）`);
+    }
   } else {
     try {
       const map = await loadRepoMap(repo);
-      if (!str(args.flags, "target")) target = map.name;
+      if (!appFlag(args.flags)) target = map.name;
       if (!observe || !position) {
         const entry = map.entries.find((item) => item.location === at);
         if (!observe && entry) observe = entry.observe;
@@ -1393,6 +1520,20 @@ async function main(): Promise<number> {
   }
   const cmd = lead && !lead.startsWith("--") ? lead : undefined;
   const args = parseArgs(cmd ? argv.slice(1) : argv);
+
+  // `latch <cmd> --help` answers about that command, not the whole CLI.
+  if (flag(args.flags, "help")) {
+    if (!cmd) {
+      usageShort();
+      return 0;
+    }
+    const help = helpFor(cmd);
+    if (help) {
+      output(help);
+      return 0;
+    }
+  }
+
   switch (cmd) {
     case "run":
       return cmdRun(args);
@@ -1408,9 +1549,12 @@ async function main(): Promise<number> {
       return cmdSlot(args);
     case "hooks":
       return cmdHooks(args);
-    case "doctor":
-      output(await runDoctor());
+    case "doctor": {
+      const report = await runDoctorReport();
+      if (flag(args.flags, "json")) output(JSON.stringify(report, null, 2));
+      else output(report.lines.join("\n"));
       return 0;
+    }
     case "init":
       return cmdInit(args);
     case "session":
@@ -1431,10 +1575,13 @@ async function main(): Promise<number> {
       return cmdDaily(args);
     case "next":
       return cmdNext(args);
-    case "help":
-      if (args.positional[0] === "all") usage();
+    case "help": {
+      const topic = args.positional[0];
+      if (topic === "all") usage();
+      else if (topic && helpFor(topic)) output(helpFor(topic));
       else usageShort();
       return 0;
+    }
     case "exam":
       return cmdExam(args);
     case "card":
@@ -1460,7 +1607,8 @@ async function main(): Promise<number> {
     case "summary": {
       const name = args.positional[0];
       if (!name) return 2;
-      output(await routeSummary(name));
+      if (flag(args.flags, "json")) output(JSON.stringify(await routeSummaryReport(name), null, 2));
+      else output(await routeSummary(name));
       return 0;
     }
     default:

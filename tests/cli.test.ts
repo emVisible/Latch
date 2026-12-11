@@ -162,9 +162,9 @@ test("latch use is what a command outside any repo uses", async () => {
 
     const next = await runCli(outside, ["next", "--json"], settings.env);
     assert.equal(next.code, 1, next.stderr);
-    const json = JSON.parse(next.stdout.split("\n")[0]) as { action: string; next: string };
+    const json = JSON.parse(next.stdout) as { action: string; next: string };
     assert.equal(json.action, "ask-durability");
-    assert.match(nextLine(next.stdout), /latch task/);
+    assert.match(json.next, /latch task/);
     assert.equal(json.next.includes("--cwd"), false);
   } finally {
     await fs.rm(settings.dir, { recursive: true, force: true });
@@ -205,14 +205,15 @@ test("bot next --cwd still prints one JSON object", async () => {
     const next = await runCli(os.tmpdir(), ["next", "--cwd", repo, "--json"]);
     const bare = await runCli(os.tmpdir(), ["--cwd", repo, "--json"]);
     assert.equal(bot.code, 1, bot.stderr);
-    assert.equal(next.stdout, bot.stdout);
     assert.equal(next.code, bot.code);
-    assert.equal(bare.stdout, bot.stdout);
     const lines = bot.stdout.replace(/\n$/, "").split("\n");
     assert.equal(lines.length, 2);
     const json = JSON.parse(lines[0]) as { action: string; exitCode: number; next: string; reason: string };
     assert.equal(lines[1], `下一步：${json.next}`);
     assert.deepEqual(Object.keys(json), ["action", "exitCode", "next", "reason"]);
+    // `--json` is machine output only; the two-line form belongs to `bot next`.
+    assert.equal(next.stdout, `${JSON.stringify(json)}\n`);
+    assert.equal(bare.stdout, next.stdout);
     assert.equal(json.action, "ask-durability");
     assert.match(json.next, /latch task/);
     assert.equal(json.next.includes("--cwd"), false);
@@ -401,6 +402,154 @@ test("hints carry --cwd only when the caller stands outside the repo", async () 
     assert.equal(await probe(other), ` --cwd ${repo}|`);
   } finally {
     await fs.rm(other, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("S1-T1 every entry point answers --help about itself", async () => {
+  // The list is the switch in cli/run.ts. If a command is added without help,
+  // this fails — which is the point.
+  const commands = [
+    "run", "rule", "route", "check", "explain", "slot", "hooks", "doctor",
+    "init", "session", "target", "atoms", "task", "map", "use", "prove",
+    "daily", "next", "help", "exam", "card", "bot", "decide", "timeline",
+    "listen", "migrate", "sync", "status", "what-if", "projected", "summary",
+  ];
+  assert.equal(commands.length, 31);
+  const results = await Promise.all(
+    commands.map(async (cmd) => ({ cmd, out: await runCli(process.cwd(), [cmd, "--help"], process.env) })),
+  );
+  for (const { cmd, out } of results) {
+    assert.equal(out.code, 0, `${cmd}: ${out.stderr}`);
+    const first = out.stdout.split("\n")[0] ?? "";
+    assert.match(first, new RegExp(`^用法：latch ${cmd.replace("-", "\\-")}`), `${cmd}: ${first}`);
+  }
+});
+
+test("S1-T2 read-only commands answer --json with one parseable object", async () => {
+  const repo = await makeRepo();
+  const settings = await isolatedSettings();
+  try {
+    await runCli(repo, ["init"], settings.env);
+    const cases: { args: string[] }[] = [
+      { args: ["next", "--json"] },
+      { args: ["status", "--json"] },
+      { args: ["listen", "--json"] },
+      { args: ["timeline", "--json"] },
+      { args: ["atoms", "--json"] },
+      { args: ["explain", "daily", "--json"] },
+      { args: ["doctor", "--json"] },
+      { args: ["projected", "daily", "--json"] },
+      { args: ["what-if", "daily", "--json"] },
+      { args: ["summary", "daily", "--json"] },
+    ];
+    for (const item of cases) {
+      const out = await runCli(repo, item.args, settings.env);
+      // `next` exits 1 by protocol when a task is missing; the rest are 0.
+      assert.ok(out.code === 0 || out.code === 1, `${item.args.join(" ")}: ${out.stderr}`);
+      const parsed = JSON.parse(out.stdout.trim()) as unknown;
+      assert.equal(typeof parsed, "object", `${item.args.join(" ")}: ${out.stdout.slice(0, 120)}`);
+      assert.notEqual(parsed, null);
+      assert.equal(Array.isArray(parsed), false, `${item.args.join(" ")} returned an array`);
+    }
+  } finally {
+    await fs.rm(settings.dir, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("S1-T3 --app and --repo exist, --target remains an alias", async () => {
+  const repo = await makeRepo();
+  const settings = await isolatedSettings();
+  try {
+    await runCli(repo, ["init"], settings.env);
+    const target = JSON.parse(await fs.readFile(settings.file, "utf8")).targets[0] as { id: string };
+
+    const open = await runCli(repo, ["session", "open", "--app", "desk"], settings.env);
+    assert.equal(open.code, 0, open.stderr);
+    const old = await runCli(repo, ["session", "open", "--target", "desk"], settings.env);
+    assert.equal(old.code, 0, old.stderr);
+
+    // hooks reads a repo id, so it should accept --repo; --target still works.
+    const viaRepo = await runCli(repo, ["hooks", "remove", "--repo", target.id], settings.env);
+    assert.equal(viaRepo.code, 0, viaRepo.stderr);
+    const viaTarget = await runCli(repo, ["hooks", "remove", "--target", target.id], settings.env);
+    assert.equal(viaTarget.code, 0, viaTarget.stderr);
+
+    const help = await runCli(repo, ["session", "--help"], settings.env);
+    assert.match(help.stdout, /--app/);
+    assert.match(help.stdout, /旧名/);
+  } finally {
+    await fs.rm(settings.dir, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("S1-T4 prove falls back to the evidence path when intent misses", async () => {
+  const repo = await makeRepo();
+  const settings = await isolatedSettings();
+  try {
+    await runCli(repo, ["init"], settings.env);
+    await fs.writeFile(path.join(repo, "docs-x.md"), "x\n");
+    const map = await runCli(
+      repo,
+      ["map", "add", "--id", "planning", "--aliases", "规划", "--location", "docs-x.md", "--observe", "读规划"],
+      settings.env,
+    );
+    assert.equal(map.code, 0, map.stderr);
+
+    // Intent shares no word with the alias; the evidence path is the fact that
+    // still locates the entry.
+    const task = await runCli(
+      repo,
+      ["task", "open", "--intent", "记一条方向", "--durability", "once"],
+      settings.env,
+    );
+    assert.equal(task.code, 0, task.stderr);
+
+    const byEvidence = await runCli(
+      repo,
+      ["prove", "--evidence", "docs-x.md"],
+      settings.env,
+    );
+    assert.equal(byEvidence.code, 0, byEvidence.stderr);
+    assert.match(byEvidence.stdout, /按证据路径定位到 planning/);
+
+    // Neither intent nor path matches: refuse loudly with the fix.
+    const miss = await runCli(repo, ["prove", "--evidence", "nothing.md"], settings.env);
+    assert.equal(miss.code, 2, miss.stdout);
+    assert.match(miss.stderr, /地图未命中/);
+    assert.match(miss.stderr, /latch map add/);
+  } finally {
+    await fs.rm(settings.dir, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("S1-T5 doctor reports declared-but-missing hooks and broken maps", async () => {
+  const repo = await makeRepo();
+  const settings = await isolatedSettings();
+  try {
+    await runCli(repo, ["init"], settings.env);
+    // Declare claude without installing it.
+    const manifest = JSON.parse(await fs.readFile(path.join(repo, "latch.json"), "utf8"));
+    manifest.hooks = { claude: true };
+    await fs.writeFile(path.join(repo, "latch.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+
+    const declared = await runCli(repo, ["doctor"], settings.env);
+    assert.equal(declared.code, 0, declared.stderr);
+    assert.match(declared.stdout, /hook claude：声明了但未安装/);
+
+    // A structurally broken map must name the field, not just fail.
+    await fs.writeFile(
+      repoLatch(repo, "map.json"),
+      `${JSON.stringify({ name: "desk", entries: [{ id: "x" }] })}\n`,
+    );
+    const broken = await runCli(repo, ["doctor"], settings.env);
+    assert.match(broken.stdout, /地图：/);
+    assert.match(broken.stdout, /id|aliases|location|observe/);
+  } finally {
+    await fs.rm(settings.dir, { recursive: true, force: true });
     await cleanup(repo);
   }
 });

@@ -106,29 +106,26 @@ export async function checkRoute(
   return { report, linkmapWritten };
 }
 
-export async function explainRoute(
+export type ExplainReport = {
+  route: string;
+  window: string;
+  snapshotHash: string;
+  repo: string;
+  atoms: Record<string, { value: boolean; hits: string[] }>;
+  molecules: Record<string, boolean>;
+  stages: Record<string, string[]>;
+};
+
+export async function explainRouteReport(
   name: string,
   cwd: string,
   windowSpec = "worktree",
-): Promise<string> {
+): Promise<ExplainReport> {
   const route = await readRoute(name);
   const registry = await loadAtomRegistry();
   const snapshot = await collectSnapshot(cwd, windowSpec);
   const evaluation = evaluateAtoms(route.routingAtoms, snapshot, registry.atoms);
   const values: Record<string, boolean> = { ...evaluation.values };
-  const lines = [
-    `Latch · explain ${name}`,
-    `window=${snapshot.window} snapshotHash=${snapshot.hash}`,
-    "",
-    "原子真值：",
-  ];
-  for (const atom of route.routingAtoms) {
-    lines.push(`  ${atom}=${values[atom] ? 1 : 0}${evaluation.hits[atom]?.length ? ` · ${evaluation.hits[atom][0]}` : ""}`);
-  }
-  lines.push("", "分子：");
-  for (const [name, expr] of Object.entries(route.molecules ?? {})) {
-    lines.push(`  ${name}=${evalExpr(expr, values, route.molecules ?? {}) ? 1 : 0}`);
-  }
   const journal = await readJournal(snapshot.repo);
   const merged = { ...values, ...resultValues(journal ?? newJournal({
     route: name,
@@ -138,14 +135,60 @@ export async function explainRoute(
     routeHash: hashRoute(route),
     atomsHash: registry.hash,
   }), route) };
-  lines.push("", "当前状态下各阶段命中的 link：");
+
+  const atoms: ExplainReport["atoms"] = {};
+  for (const atom of route.routingAtoms) {
+    atoms[atom] = { value: values[atom] === true, hits: evaluation.hits[atom] ?? [] };
+  }
+  const molecules: Record<string, boolean> = {};
+  for (const [key, expr] of Object.entries(route.molecules ?? {})) {
+    molecules[key] = evalExpr(expr, values, route.molecules ?? {});
+  }
+  const stages: Record<string, string[]> = {};
   for (const [stageId, stage] of Object.entries(route.stages)) {
-    const hits = stage.links
+    stages[stageId] = stage.links
       .filter((l) => evalExpr(l.when, merged, route.molecules ?? {}))
       .map((l) => l.id);
+  }
+  return {
+    route: name,
+    window: snapshot.window,
+    snapshotHash: snapshot.hash,
+    repo: snapshot.repo,
+    atoms,
+    molecules,
+    stages,
+  };
+}
+
+function formatExplain(report: ExplainReport): string {
+  const lines = [
+    `Latch · explain ${report.route}`,
+    `window=${report.window} snapshotHash=${report.snapshotHash}`,
+    "",
+    "原子真值：",
+  ];
+  for (const [atom, info] of Object.entries(report.atoms)) {
+    lines.push(`  ${atom}=${info.value ? 1 : 0}${info.hits.length ? ` · ${info.hits[0]}` : ""}`);
+  }
+  lines.push("", "分子：");
+  for (const [key, value] of Object.entries(report.molecules)) {
+    lines.push(`  ${key}=${value ? 1 : 0}`);
+  }
+  lines.push("", "当前状态下各阶段命中的 link：");
+  for (const [stageId, hits] of Object.entries(report.stages)) {
     lines.push(`  ${stageId}: ${hits.join(" 与 ") || "（无命中）"}`);
   }
   return lines.join("\n");
+}
+
+/** Text form, unchanged for callers that print it. */
+export async function explainRoute(
+  name: string,
+  cwd: string,
+  windowSpec = "worktree",
+): Promise<string> {
+  return formatExplain(await explainRouteReport(name, cwd, windowSpec));
 }
 
 function pickLink(
@@ -545,23 +588,54 @@ export async function answerSlot(
   };
 }
 
-export async function routeSummary(name: string): Promise<string> {
+export type SummaryReport = {
+  route: string;
+  policy: string;
+  maxRounds: number;
+  stages: string[];
+  routingAtoms: number;
+  resultAtoms: number;
+  compileOk: boolean;
+  linkmapGeneratedAt: string | null;
+  fixturesDir: string;
+  fixtures: string[];
+};
+
+export async function routeSummaryReport(name: string): Promise<SummaryReport> {
   const route = await readRoute(name);
   const linkmap = await readLinkmap(name);
   const report = await checkRoute(name);
-  const lines = [
-    `Latch · ${name}`,
-    `policy=${route.policy} maxRounds=${route.maxRounds}`,
-    `阶段：${Object.keys(route.stages).join(" → ")}`,
-    `原子：${route.routingAtoms.length} 个自由原子 / ${Object.keys(route.resultAtoms).length} 个结果原子`,
-    `编译：${report.report.ok ? "通过" : "未通过"}${linkmap ? `（上次生成 ${linkmap.generatedAt}）` : "（尚无 linkmap.json）"}`,
-    `夹具目录：${routeFixturesDir(name)}`,
-  ];
+  let fixtures: string[] = [];
   try {
-    const fixtures = await fs.readdir(routeFixturesDir(name));
-    if (fixtures.length) lines.push(`夹具：${fixtures.filter((f) => f.endsWith(".json")).join(", ")}`);
+    fixtures = (await fs.readdir(routeFixturesDir(name))).filter((f) => f.endsWith(".json"));
   } catch {
     /* no fixtures directory */
   }
+  return {
+    route: name,
+    policy: route.policy,
+    maxRounds: route.maxRounds,
+    stages: Object.keys(route.stages),
+    routingAtoms: route.routingAtoms.length,
+    resultAtoms: Object.keys(route.resultAtoms).length,
+    compileOk: report.report.ok,
+    linkmapGeneratedAt: linkmap?.generatedAt ?? null,
+    fixturesDir: routeFixturesDir(name),
+    fixtures,
+  };
+}
+
+export async function routeSummary(name: string): Promise<string> {
+  const r = await routeSummaryReport(name);
+  const lines = [
+    `Latch · ${r.route}`,
+    `policy=${r.policy} maxRounds=${r.maxRounds}`,
+    `阶段：${r.stages.join(" → ")}`,
+    `原子：${r.routingAtoms} 个自由原子 / ${r.resultAtoms} 个结果原子`,
+    `编译：${r.compileOk ? "通过" : "未通过"}${r.linkmapGeneratedAt ? `（上次生成 ${r.linkmapGeneratedAt}）` : "（尚无 linkmap.json）"}`,
+    `夹具目录：${r.fixturesDir}`,
+  ];
+  if (r.fixtures.length) lines.push(`夹具：${r.fixtures.join(", ")}`);
   return lines.join("\n");
 }
+
