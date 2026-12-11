@@ -5,6 +5,7 @@ import { cardProblems, listCards } from "./card.js";
 import { listDomains, readDomain } from "./domain.js";
 import { hookStatus, installedProviders, type HookProvider } from "./hooks.js";
 import { cwdFlag } from "./lease.js";
+import { LATCH_ROOT } from "./paths.js";
 import { hashRoute } from "./linkmap.js";
 import { scanMounts } from "./mount.js";
 import { readLinkmap, listRoutes, readRoute } from "./route.js";
@@ -35,6 +36,15 @@ export async function runDoctorReport(
     if (!ok) problems++;
     lines.push(`${ok ? "ok " : "!! "} ${text}`);
   };
+
+  // Which form is running matters when a hook misbehaves: a packaged install
+  // cannot see source edits, and a source checkout cannot be fixed by reinstalling.
+  try {
+    await fs.access(path.join(LATCH_ROOT, "cli", "run.ts"));
+    lines.push("安装形态：源码（tsx）");
+  } catch {
+    lines.push("安装形态：打包（dist）");
+  }
 
   const registry = await loadAtomRegistry();
   const names = await atomNames();

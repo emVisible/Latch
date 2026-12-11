@@ -46,7 +46,8 @@ if [ ! -s "$SESS_FILE" ]; then
 fi
 SESS=$(cat "$SESS_FILE")
 cd "$LATCH_ROOT" || { printf '%s\\n' '${deny}'; exit 2; }
-node --import tsx ./cli/run.ts route "$ROUTE" --cwd "$REPO" --window ${shellJson(window)} --session "$SESS" >/dev/null 2>&1
+# Call the installed entry point; bin/latch picks the source or packaged form.
+"$LATCH_ROOT/bin/latch" route "$ROUTE" --cwd "$REPO" --window ${shellJson(window)} --session "$SESS" >/dev/null 2>&1
 code=$?
 `;
   if (mode === "git") {

@@ -2,6 +2,25 @@
 
 技能库中控。技能从这里挂载到 agent。哪些步骤不许临场发挥，由编译好的路由决定。
 
+## 安装
+
+开发机用源码，改完即生效（`bin/latch` 发现 `cli/` 就走 tsx）：
+
+```bash
+npm link
+```
+
+别的机器、或者要给 agent 用，走打包形态（只带 `dist/ library/ bin/`，不依赖 tsx）：
+
+```bash
+npm run build
+npm pack
+npm i -g ./latch-<version>.tgz
+```
+
+`npm test` 之外的安装验收是 `bash scripts/smoke-install.sh`：它把 tarball 装进临时 prefix，
+跑一遍 `--version / init / status / doctor / daily`，不碰你的全局安装。运行时只要求 Node >= 20。
+
 ## 第一次使用
 
 ```bash

@@ -9,7 +9,9 @@
     "start": "node dist/server/index.js",
     "latch": "tsx cli/run.ts",
     "test": "node --import tsx --test tests/*.test.ts",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "smoke:install": "bash scripts/smoke-install.sh"
   },
   "bin": {
     "latch": "./bin/latch"
@@ -33,5 +35,21 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.3.0",
     "yaml": "^2.7.0"
-  }
+  },
+  "description": "本地 agent 门禁：编译表、分支时间线与进程对账",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emVisible/Latch.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "bin",
+    "dist/cli",
+    "dist/server",
+    "dist/shared",
+    "library",
+    "README.md"
+  ]
 }
