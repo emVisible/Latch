@@ -2,11 +2,11 @@
 
 Latch（闩）是一个本地技能库控制台。它只管两件事：技能从哪来，以及哪些步骤不许靠模型临场发挥。
 
-> 2026-11-04：v1 更进依据见 [docs/v1-research-plan.md](docs/v1-research-plan.md)。本文件保留三层定位与静态域原设计；阶段表、全链接路由、状态与入口设计以新文档为准。
+> 2026-11-04：v1 更进依据见 [docs/archive/v1-research-plan.md](docs/archive/v1-research-plan.md)。本文件保留三层定位与静态域原设计；阶段表、全链接路由、状态与入口设计以新文档为准。
 
-> 2026-11-22：自循环（任务契约、功能地图、错误卡、三题考卷、租约）见 [docs/v2-loop.md](docs/v2-loop.md)。散文 skill 仍然只作解释；能晋升的错误必须先有检查原子和三题全过。
+> 2026-11-22：自循环（任务契约、功能地图、错误卡、三题考卷、租约）见 [docs/archive/v2-loop.md](docs/archive/v2-loop.md)。散文 skill 仍然只作解释；能晋升的错误必须先有检查原子和三题全过。
 
-> 2026-11-23：v2 收到这里。下一版只补现场核对、考卷与作者分开、daily 走得到的闩，见 [docs/v3-direction.md](docs/v3-direction.md)。
+> 2026-11-23：v2 收到这里。下一版只补现场核对、考卷与作者分开、daily 走得到的闩，见 [docs/archive/v3-direction.md](docs/archive/v3-direction.md)。
 
 > 2026-12-07：v4 把门禁放进「决定 → 选项 → 投影 → 采纳 → 现实」的分支时间线，见 [docs/v4-branching.md](docs/v4-branching.md)。投影不是判定；只有真实 run 有判定权。
 
@@ -135,4 +135,4 @@ latch/
 3. 静态域编辑器、`latch run`、生成 always-apply 规则
 4. 把目标仓库里手写的 skill 迁到 `library/`，仓库里只留指向 Latch 的挂载；把改动纪律收成第一个静态域
 
-仓库已有三屏控制台、runner、挂载、CLI 与 server（`a569508`，`npm run typecheck` 通过）。上面的四阶段表已被 `docs/v1-research-plan.md` 的 S0–S5 取代；路由、全链接与入口设计以该文档为准。
+仓库已有三屏控制台、runner、挂载、CLI 与 server（`a569508`，`npm run typecheck` 通过）。上面的四阶段表已被 `docs/archive/v1-research-plan.md` 的 S0–S5 取代；路由、全链接与入口设计以该文档为准。

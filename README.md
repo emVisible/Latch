@@ -74,9 +74,7 @@ npm test
 npm run build
 ```
 
-方案与调研见 [PLAN.md](PLAN.md)、[docs/v2-loop.md](docs/v2-loop.md)。下一版方向见 [docs/v3-direction.md](docs/v3-direction.md)。
-分支时间线的设计与边界见 [docs/v4-branching.md](docs/v4-branching.md)。
-清单文件与本机配置的设计见 [docs/v5-manifest.md](docs/v5-manifest.md)。
+方案、路线与历史文档见 [docs/README.md](docs/README.md)。
 
 ## 时间线
 
