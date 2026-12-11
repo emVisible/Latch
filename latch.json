@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "discipline": {
+    "enabled": true,
+    "moduleConstCase": "screaming-snake"
+  }
+}
