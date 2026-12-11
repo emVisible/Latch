@@ -11,7 +11,7 @@ function evidenceCovers(evidence, returnPath) {
 /*
  * Shared atom registry.
  * Every atom is a pure function atom(snapshot) -> { value, hits }.
- * Discipline atoms are false unless latch.policy.json enables them, so a
+ * Discipline atoms are false unless latch.json enables them, so a
  * runtime assignment stays inside the route compiler's constraints.
  * Snapshot is produced once by shared/snapshot.ts; atoms never shell out to git.
  */

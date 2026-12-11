@@ -76,7 +76,7 @@ test("settings current must be an absolute path when present", () => {
 });
 
 test("latch in an inited repo asks for a task, then advances", async () => {
-  const repo = await makeRepo();
+  const repo = await makeRepo({ config: "none" });
   const settings = await isolatedSettings();
   try {
     await initRepo(repo, { settingsPath: settings.file });
@@ -131,8 +131,8 @@ test("latch in an inited repo asks for a task, then advances", async () => {
 
 test("latch use is what a command outside any repo uses", async () => {
   const outside = await fs.mkdtemp(path.join(os.tmpdir(), "latch-outside-"));
-  const repo = await makeRepo();
-  const plain = await makeRepo();
+  const repo = await makeRepo({ config: "none" });
+  const plain = await makeRepo({ config: "none" });
   const settings = await isolatedSettings();
   try {
     await initRepo(repo, { settingsPath: settings.file });
@@ -142,10 +142,12 @@ test("latch use is what a command outside any repo uses", async () => {
       "先运行 latch use <path>，或这次加上 --cwd",
     ]);
 
+    // Strict since v5: a repo without latch.json is refused by name, not by
+    // falling back to "run latch use".
     const unmarked = await runCli(plain, ["task", "看笔记", "--once"], settings.env);
     assert.equal(unmarked.code, 2, unmarked.stdout);
-    assert.match(unmarked.stderr, /latch use <path>/);
-    assert.match(unmarked.stderr, /--cwd/);
+    assert.match(unmarked.stderr, /没有 latch\.json/);
+    assert.match(unmarked.stderr, /latch init/);
     assert.equal(unmarked.stderr.trim().split("\n").length, 1);
 
     const used = await runCli(outside, ["use", repo], settings.env);
@@ -287,6 +289,118 @@ test("latch map does not guess and prove hashes the open task", async () => {
     assert.equal(session.steps[0].sha256, hash);
   } finally {
     await fs.rm(settings.dir, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("every repo command works from inside the repo without --cwd", async () => {
+  // `--cwd` is for agents and scripts running elsewhere. A person who has
+  // already cd-ed in must not have to repeat the path on every command.
+  const repo = await makeRepo();
+  const settings = await isolatedSettings();
+  try {
+    const init = await runCli(repo, ["init"], settings.env);
+    assert.equal(init.code, 0, init.stderr);
+    assert.ok(await fs.stat(path.join(repo, "latch.json")));
+
+    // The hints init prints are meant to be pasted; after running in place they
+    // must not smuggle an absolute path back in.
+    assert.equal(init.stdout.includes("--cwd"), false, init.stdout);
+
+    const task = await runCli(repo, ["task", "看笔记", "--once"], settings.env);
+    assert.equal(task.code, 0, task.stderr);
+
+    const timeline = await runCli(repo, ["timeline"], settings.env);
+    assert.equal(timeline.code, 0, timeline.stderr);
+    assert.match(timeline.stdout, /还没有决定|决定|线/);
+
+    const session = await runCli(repo, ["session", "open", "--target", "desk"], settings.env);
+    assert.equal(session.code, 0, session.stderr);
+
+    const bot = await runCli(repo, ["bot", "next"], settings.env);
+    assert.equal(bot.code, 1, bot.stderr);
+    assert.match(bot.stdout, /下一步：/);
+  } finally {
+    await fs.rm(settings.dir, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("init from outside the repo still prints pasteable --cwd hints", async () => {
+  const repo = await makeRepo();
+  const settings = await isolatedSettings();
+  try {
+    const out = await runCli(settings.dir, ["init", "--cwd", repo], settings.env);
+    assert.equal(out.code, 0, out.stderr);
+    // The CLI resolves symlinks (/var vs /private/var on macOS) before printing.
+    const real = await fs.realpath(repo);
+    assert.ok(out.stdout.includes(`--cwd ${real}`), out.stdout);
+  } finally {
+    await fs.rm(settings.dir, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("a subdirectory writes to the repo root, not a stray .latch", async () => {
+  const repo = await makeRepo();
+  const settings = await isolatedSettings();
+  try {
+    await runCli(repo, ["init"], settings.env);
+    const nested = path.join(repo, "deep", "nested");
+    await fs.mkdir(nested, { recursive: true });
+    const decision = path.join(repo, "d.json");
+    await fs.writeFile(
+      decision,
+      JSON.stringify({
+        title: "存储选型",
+        question: "用哪个？",
+        route: "daily",
+        options: [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+        ],
+      }),
+    );
+    const out = await runCli(nested, ["decide", "--file", decision], settings.env);
+    assert.equal(out.code, 0, out.stderr);
+    await assert.rejects(() => fs.stat(path.join(nested, ".latch")), /ENOENT/);
+    const rootTimeline = await fs.readFile(repoLatch(repo, "timeline.jsonl"), "utf8");
+    assert.match(rootTimeline, /decision/);
+  } finally {
+    await fs.rm(settings.dir, { recursive: true, force: true });
+    await cleanup(repo);
+  }
+});
+
+test("hints carry --cwd only when the caller stands outside the repo", async () => {
+  // Two audiences, one rule: someone already in the repo gets a pasteable
+  // command; a hook or agent that ran from elsewhere still gets an address.
+  const repo = await makeRepo();
+  const other = await fs.mkdtemp(path.join(os.tmpdir(), "latch-elsewhere-"));
+  const lease = path.join(process.cwd(), "shared/lease.ts");
+  try {
+    const probe = (cwd: string) =>
+      new Promise<string>((resolve, reject) => {
+        execFile(
+          process.execPath,
+          [
+            "--import",
+            TSX,
+            "--input-type=module",
+            "-e",
+            `import { cwdFlag } from ${JSON.stringify(lease)};` +
+              `process.stdout.write(cwdFlag(${JSON.stringify(repo)}) + "|" + cwdFlag(${JSON.stringify(other)}));`,
+          ],
+          { cwd },
+          (err, stdout) => (err ? reject(err) : resolve(stdout)),
+        );
+      });
+    // Standing in the repo: no flag for it, flag for the other repo.
+    assert.equal(await probe(repo), `| --cwd ${other}`);
+    // Standing elsewhere: both need an address.
+    assert.equal(await probe(other), ` --cwd ${repo}|`);
+  } finally {
+    await fs.rm(other, { recursive: true, force: true });
     await cleanup(repo);
   }
 });

@@ -8,7 +8,7 @@ description: >-
 
 # 改动纪律
 
-模型在 plan、build、commit 时没打开仓库自己的规则，才会把已经干净的代码改差。这份 skill 只解释那道门。执行层是 `latch route daily`（目标仓库放了 `latch.policy.json` 且 `changeDiscipline.enabled` 为 true）或显式的 `latch route change-discipline`。
+模型在 plan、build、commit 时没打开仓库自己的规则，才会把已经干净的代码改差。这份 skill 只解释那道门。执行层是 `latch route daily`（目标仓库的 `latch.json` 里 `discipline.enabled` 为 true）或显式的 `latch route change-discipline`。
 
 ## 优先级
 
@@ -31,7 +31,7 @@ description: >-
 **Build**
 
 - 新代码的命名、分支、抽象层级和所在文件已有代码一致。
-- 模块常量跟该文件已有的约定走。约定由目标仓库的 `latch.policy.json` 写成 `screaming-snake`、`camel` 或 `off`。
+- 模块常量跟该文件已有的约定走。约定由目标仓库 `latch.json` 的 `discipline.moduleConstCase` 写成 `screaming-snake`、`camel` 或 `off`。
 
 **Commit 前**
 

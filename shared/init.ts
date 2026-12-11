@@ -4,14 +4,21 @@ import path from "node:path";
 import type { MountTarget } from "./mount.js";
 import { NAME_RE } from "./paths.js";
 import { settingsFilePath } from "./settings.js";
+import { ensureLatchGitignore } from "./journal.js";
 import {
   MODULE_CONST_CASES,
-  canonicalPolicy,
   validateSettings,
-  type LatchPolicy,
+  type LatchConfig,
   type ModuleConstCase,
 } from "./schema.js";
-import { readPolicy, SnapshotError } from "./snapshot.js";
+import {
+  CONFIG_FILE,
+  ConfigError,
+  LEGACY_POLICY_FILE,
+  migrateRepo,
+  readConfigState,
+  writeConfig,
+} from "./config.js";
 
 export class InitError extends Error {
   constructor(message: string) {
@@ -66,6 +73,10 @@ async function readSettings(file: string): Promise<SettingsFile> {
 async function writeSettings(file: string, settings: SettingsFile): Promise<void> {
   const issues = validateSettings(settings);
   if (issues.length) throw new InitError(issues.join("；"));
+  // The machine config is `~/.config/latch/config.json` since v5, so the parent
+  // directory usually does not exist yet. Verified by running init on a fresh
+  // machine: without this it failed after writing latch.json and AGENTS.md.
+  await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
 }
 
@@ -130,7 +141,12 @@ export type InitResult = {
 
 export async function initRepo(
   repoPath: string,
-  options: { moduleConstCase?: ModuleConstCase; settingsPath?: string } = {},
+  options: {
+    moduleConstCase?: ModuleConstCase;
+    settingsPath?: string;
+    /** Print hints with an absolute `--cwd`, for callers outside the repo. */
+    absoluteHints?: boolean;
+  } = {},
 ): Promise<InitResult> {
   const abs = path.resolve(repoPath);
   const root = gitRoot(abs);
@@ -140,25 +156,27 @@ export async function initRepo(
     throw new InitError("moduleConstCase 只能是 screaming-snake / camel / off");
   }
 
-  const policyFile = path.join(root, "latch.policy.json");
   let wrotePolicy = false;
-  let existing: LatchPolicy | null;
+  let migratedFromLegacy = false;
+  let existing: Awaited<ReturnType<typeof readConfigState>>;
   try {
-    existing = await readPolicy(root);
+    existing = await readConfigState(root);
   } catch (e) {
-    if (e instanceof SnapshotError) throw new InitError(e.message);
+    if (e instanceof ConfigError) throw new InitError(e.message);
     throw e;
   }
-  if (!existing) {
-    const policy: LatchPolicy = {
+  if (existing.state === "legacy") {
+    // Adopting an old repo is exactly what init is for; don't make the user run
+    // migrate first when they already asked for init.
+    const plan = await migrateRepo(root, { write: true });
+    if (!plan) throw new InitError("迁移失败：没有读到旧 policy");
+    migratedFromLegacy = true;
+  } else if (existing.state === "missing") {
+    const config: LatchConfig = {
       version: 1,
-      changeDiscipline: { enabled: true, moduleConstCase: mode },
+      discipline: { enabled: true, moduleConstCase: mode },
     };
-    await fs.writeFile(
-      policyFile,
-      `${JSON.stringify(canonicalPolicy(policy), null, 2)}\n`,
-      "utf8",
-    );
+    await writeConfig(root, config);
     wrotePolicy = true;
   }
 
@@ -185,26 +203,42 @@ export async function initRepo(
     wroteAgents = true;
   }
 
+  // Do it here, not on the first route run: init writes `.latch/map.json`, so
+  // leaving the directory unexcluded until later makes init's own output
+  // ("先提交刚写入的文件") contradict git status.
+  await ensureLatchGitignore(root);
+
   const { target, created } = await addTarget(root, {
     settingsPath: options.settingsPath,
   });
+  /**
+   * Hints are meant to be pasted. `--cwd` only earns its place when the caller
+   * is somewhere else; after `cd repo && latch init` an absolute path in every
+   * line is noise, and copying it back in is the cost this flag was supposed to
+   * remove. Callers from outside the repo pass `absoluteHints: true`.
+   */
+  const at = options.absoluteHints === false ? "" : ` --cwd ${root}`;
   const lines = [
     `已准备 ${root}`,
-    wrotePolicy
-      ? `policy：已写入 latch.policy.json（${mode}）`
-      : "policy：已存在，未覆盖",
+    migratedFromLegacy
+      ? `清单：已从 ${LEGACY_POLICY_FILE} 迁移到 ${CONFIG_FILE}`
+      : wrotePolicy
+        ? `清单：已写入 ${CONFIG_FILE}（discipline=${mode}）`
+        : `清单：${CONFIG_FILE} 已存在，未覆盖`,
     wroteMap ? "地图：已写入 .latch/map.json 空模板" : "地图：已存在，未覆盖",
     wroteAgents ? "AGENTS.md：已写入一份空约定，把仓库自己的规则补进去" : "AGENTS.md：已存在，未覆盖",
     created
-      ? `目标：已登记 settings.json，id=${target.id}`
-      : `目标：settings.json 里已有 id=${target.id}`,
+      ? `目标：已登记本机配置，id=${target.id}`
+      : `目标：本机配置里已有 id=${target.id}`,
+    ".latch/ 已加入 .git/info/exclude（本地，不入库）",
     "",
-    "先提交刚写入的文件，避免它们被任务契约当成未声明的改动。然后：",
-    `  latch task open --cwd ${root} --intent "<要做什么>" --durability once --writable <path>`,
-    `  latch map desk --query "<说法>" --cwd ${root}`,
-    `  latch route daily --cwd ${root}`,
-    "钩子先不要装。daily 的退出码符合预期之后：",
-    `  latch hooks install --target ${target.id}`,
+    `先提交 ${CONFIG_FILE}、AGENTS.md，避免它们被任务契约当成未声明的改动。然后：`,
+    `  latch task open --intent "<要做什么>" --durability once --writable <path>${at}`,
+    `  latch map desk --query "<说法>"${at}`,
+    `  latch route daily${at}`,
+    "钩子先不要装。daily 的退出码符合预期之后，在 " + CONFIG_FILE + " 里加：",
+    '  "hooks": { "claude": true, "cursor": true }',
+    `然后运行 latch sync --write${at}`,
   ];
   return { root, target, targetCreated: created, wrotePolicy, wroteAgents, wroteMap, lines };
 }

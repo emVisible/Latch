@@ -4,6 +4,7 @@ import { atomNames, loadAtomRegistry } from "./atoms.js";
 import { cardProblems, listCards } from "./card.js";
 import { listDomains, readDomain } from "./domain.js";
 import { hookStatus } from "./hooks.js";
+import { cwdFlag } from "./lease.js";
 import { hashRoute } from "./linkmap.js";
 import { scanMounts } from "./mount.js";
 import { readLinkmap, listRoutes, readRoute } from "./route.js";
@@ -29,7 +30,7 @@ export async function runDoctor(options: { cardsRoot?: string } = {}): Promise<s
   const settingsIssues = validateSettings(settings);
   note(settingsIssues.length === 0, `settings.json：${settingsIssues.length ? settingsIssues.join("；") : "合法"}`);
   if (settings.targets.length === 0) {
-    lines.push("--  还没有挂载目标：latch init --cwd <repo>");
+    lines.push("--  还没有挂载目标：进到目标仓库里运行 latch init");
   }
 
   const skills = await listSkills();
@@ -85,9 +86,12 @@ export async function runDoctor(options: { cardsRoot?: string } = {}): Promise<s
       continue;
     }
     const policy = await inspectPolicy(target.path);
-    note(policy.ok, `target ${target.id} policy：${policy.text}`);
-    if (policy.ok && policy.text.includes("无 latch.policy.json")) {
-      lines.push(`    下一步：latch init --cwd ${target.path}`);
+    note(policy.ok, `target ${target.id} 清单：${policy.text}`);
+    if (policy.state === "missing") {
+      lines.push(`    下一步：latch init${cwdFlag(target.path)}`);
+    }
+    if (policy.state === "legacy") {
+      lines.push(`    下一步：latch migrate --write${cwdFlag(target.path)}`);
     }
     for (const skill of skills) {
       const [status] = await scanMounts(skill, [target]);

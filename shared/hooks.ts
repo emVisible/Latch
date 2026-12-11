@@ -258,17 +258,32 @@ function mergeHookGroups(
 export async function installHooks(
   repo: string,
   routeName: string,
-  options: { window?: string } = {},
+  options: { window?: string; providers?: HookProvider[] } = {},
 ): Promise<{ written: string[]; warnings: string[] }> {
   const plan = await buildHookPlan(repo, routeName, options);
+  // A provider owns one directory tree; filtering by that prefix keeps the plan
+  // builder unaware of who asked for what.
+  const owned = (file: string): HookProvider | null => {
+    const rel = path.relative(repo, file);
+    if (rel.startsWith(".claude")) return "claude";
+    if (rel.startsWith(".cursor")) return "cursor";
+    if (rel.startsWith(path.join(".git", "hooks"))) return "git";
+    return null;
+  };
+  const wanted = options.providers ? new Set(options.providers) : null;
   const written: string[] = [];
   for (const file of plan.files) {
+    const provider = owned(file.path);
+    if (wanted && provider && !wanted.has(provider)) continue;
     await fs.mkdir(path.dirname(file.path), { recursive: true });
     await fs.writeFile(file.path, file.content, "utf8");
     if (file.executable) await fs.chmod(file.path, 0o755);
     written.push(file.path);
   }
-  return { written, warnings: plan.warnings };
+  const warnings = wanted && !wanted.has("git")
+    ? plan.warnings.filter((w) => !w.includes("pre-commit"))
+    : plan.warnings;
+  return { written, warnings };
 }
 
 export async function hookStatus(repo: string): Promise<string[]> {
@@ -277,6 +292,8 @@ export async function hookStatus(repo: string): Promise<string[]> {
     ".cursor/hooks/latch-route-prompt.sh",
     ".cursor/hooks/latch-route-tool.sh",
     ".claude/settings.json",
+    ".claude/hooks/latch-route-prompt.sh",
+    ".claude/hooks/latch-route-tool.sh",
     ".git/hooks/pre-commit",
   ];
   const out: string[] = [];
@@ -289,4 +306,154 @@ export async function hookStatus(repo: string): Promise<string[]> {
     }
   }
   return out;
+}
+
+export type HookProvider = "claude" | "cursor" | "git";
+
+/** Which providers currently have Latch-owned files on disk. */
+export async function installedProviders(repo: string): Promise<HookProvider[]> {
+  const owned: { provider: HookProvider; rel: string }[] = [
+    { provider: "cursor", rel: ".cursor/hooks/latch-route-prompt.sh" },
+    { provider: "claude", rel: ".claude/hooks/latch-route-prompt.sh" },
+  ];
+  const out: HookProvider[] = [];
+  for (const item of owned) {
+    try {
+      await fs.access(path.join(repo, item.rel));
+      out.push(item.provider);
+    } catch {
+      /* not installed */
+    }
+  }
+  try {
+    const text = await fs.readFile(path.join(repo, ".git", "hooks", "pre-commit"), "utf8");
+    if (text.includes(MARKER)) out.push("git");
+  } catch {
+    /* no pre-commit */
+  }
+  return out;
+}
+
+/** Strip Latch-owned entries from a hooks config, leaving everything else. */
+function withoutLatchEntries(parsed: Record<string, unknown>): Record<string, unknown> {
+  const dropLatch = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value
+          .filter((group) => {
+            const list = (group as Record<string, unknown>)?.hooks;
+            return !(
+              Array.isArray(list) &&
+              list.some((h) =>
+                String((h as Record<string, unknown>).command ?? "").includes("latch-route-"),
+              )
+            );
+          })
+          .map((group) => {
+            const g = group as Record<string, unknown>;
+            const list = g.hooks;
+            if (!Array.isArray(list)) return g;
+            return {
+              ...g,
+              hooks: list.filter(
+                (h) =>
+                  !String((h as Record<string, unknown>).command ?? "").includes("latch-route-"),
+              ),
+            };
+          })
+      : value;
+
+  const next: Record<string, unknown> = { ...parsed };
+  const hooks = next.hooks;
+  if (hooks && typeof hooks === "object") {
+    const mapped: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(hooks as Record<string, unknown>)) {
+      mapped[key] = dropLatch(value);
+    }
+    next.hooks = mapped;
+  }
+  delete next._latch;
+  return next;
+}
+
+async function rewriteIfChanged(file: string, content: string): Promise<boolean> {
+  try {
+    const current = await fs.readFile(file, "utf8");
+    if (current === content) return false;
+  } catch {
+    /* missing */
+  }
+  await fs.writeFile(file, content, "utf8");
+  return true;
+}
+
+export type RemoveResult = { removed: string[]; kept: string[] };
+
+/**
+ * Remove only what Latch wrote. Another tool's hooks in the same files stay:
+ * a shared `.claude/settings.json` is not ours to empty.
+ */
+export async function removeHooks(
+  repo: string,
+  providers: HookProvider[],
+): Promise<RemoveResult> {
+  const removed: string[] = [];
+  const kept: string[] = [];
+  for (const provider of providers) {
+    if (provider === "claude" || provider === "cursor") {
+      const dir = path.join(repo, `.${provider}`);
+      for (const name of ["latch-route-prompt.sh", "latch-route-tool.sh"]) {
+        const file = path.join(dir, "hooks", name);
+        try {
+          await fs.rm(file, { force: true });
+          removed.push(file);
+        } catch {
+          /* nothing to remove */
+        }
+      }
+      const configFile =
+        provider === "claude"
+          ? path.join(dir, "settings.json")
+          : path.join(dir, "hooks.json");
+      try {
+        const parsed = JSON.parse(await fs.readFile(configFile, "utf8")) as Record<string, unknown>;
+        const next = withoutLatchEntries(parsed);
+        const empty = Object.keys(next).filter((k) => k !== "hooks").length === 0 &&
+          Object.values((next.hooks ?? {}) as Record<string, unknown>).every(
+            (v) => !Array.isArray(v) || v.length === 0,
+          );
+        if (empty) {
+          await fs.rm(configFile, { force: true });
+          removed.push(configFile);
+        } else if (await rewriteIfChanged(configFile, `${JSON.stringify(next, null, 2)}\n`)) {
+          removed.push(`${configFile}（只删了 Latch 条目）`);
+        }
+      } catch {
+        /* no config, nothing to strip */
+      }
+      // Last: `rmdir` fails on a non-empty dir, which is the guard we want for
+      // a folder another tool may also own.
+      for (const sub of [path.join(dir, "hooks"), dir]) {
+        try {
+          await fs.rmdir(sub);
+        } catch {
+          /* not empty, or already gone */
+        }
+      }
+    }
+    if (provider === "git") {
+      const file = path.join(repo, ".git", "hooks", "pre-commit");
+      try {
+        const text = await fs.readFile(file, "utf8");
+        if (text.includes(MARKER)) {
+          await fs.rm(file, { force: true });
+          removed.push(file);
+        } else {
+          kept.push(`${file}（不是 Latch 生成，保留）`);
+        }
+      } catch {
+        /* nothing to remove */
+      }
+    }
+  }
+  return { removed, kept };
 }

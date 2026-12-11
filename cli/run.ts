@@ -18,6 +18,7 @@ import { formatCompileReport } from "../shared/linkmap.js";
 import { collectSnapshot } from "../shared/snapshot.js";
 import { addTarget, initRepo, InitError, useRepo } from "../shared/init.js";
 import { gitRoot } from "../shared/lease.js";
+import { LATCH_ROOT } from "../shared/paths.js";
 import { addSessionStep, endSession, openSession, readSession, SessionError } from "../shared/session.js";
 import { loadSettings } from "../shared/settings.js";
 import { runDomain, formatRunOutput } from "../shared/runner.js";
@@ -37,6 +38,18 @@ import { counterfactuals, projectRoute } from "../shared/projection.js";
 import { readTimeline, verifyTimeline } from "../shared/timeline.js";
 import { isAlive, listenTable, type Listener, type ListenTable } from "../shared/listen.js";
 import {
+  CONFIG_FILE,
+  LEGACY_CONFIG_HINT,
+  LEGACY_POLICY_FILE,
+  MISSING_CONFIG_HINT,
+  migrateRepo,
+  readConfig,
+  readConfigState,
+} from "../shared/config.js";
+import { applySync, planSync, setHookProvider } from "../shared/sync.js";
+import { installedProviders, type HookProvider } from "../shared/hooks.js";
+import { loopView } from "../shared/loopView.js";
+import {
   answerSlot,
   checkRoute,
   explainRoute,
@@ -51,38 +64,41 @@ function usage() {
   latch check <name>                       编译体检并写入 linkmap.json
   latch explain <name> [--cwd] [--window]  打印原子真值与各阶段命中
   latch slot <route> <slot>=pass|fail [--cwd] [--window]
-  latch hooks install --target <id> [--route <name>] [--window <w>]
+  latch hooks install|remove --target <id> [--route <name>] [--window <w>]
   latch doctor                            挂载、hook、编译、规范体检
-  latch init --cwd <repo> [--case screaming-snake|camel|off]
-                                          写 policy、补 AGENTS.md、登记目标。不装 hook
-  latch target add <path> [--id <id>] [--skill-dir <dir>]
-  latch session open --cwd <repo> --target <app>
-  latch session step --cwd <repo> --at <location> --position <位置> --observe <文字> --evidence <文件>
-  latch session end --cwd <repo>
+  latch init [--cwd <repo>] [--case screaming-snake|camel|off]
+                                          写 latch.json、补 AGENTS.md、登记目标。不装 hook
+  latch status [--json]                   清单、纪律、hook、下一步
+  latch sync [--write] [--route <name>]   按 latch.json 的 hooks 安装/移除
+  latch migrate [--write]                 旧 latch.policy.json → latch.json
+  latch target add [<path>] [--id <id>] [--skill-dir <dir>]
+  latch session open --target <app>
+  latch session step --at <location> --position <位置> --observe <文字> --evidence <文件>
+  latch session end
   latch run <domain> [--cwd <repo>]        单域调试（slot 未答即失败）
   latch rule <domain> [--write --target <id>] [--route <name>]
   latch atoms [--cwd] [--window]          打印当前快照的原子真值
-  latch task open --cwd <repo> --intent <text> --durability once|lasting
+  latch task open --intent <text> --durability once|lasting
                    [--writable <path>] [--fact <text> --source <path> --sha256 <hex>]
-  latch task check --cwd <repo> [--window <w>]
-  latch map <app> --query <text> --cwd <repo>
+  latch task check [--window <w>]
+  latch map <app> --query <text>
   latch map add [--id <id> --aliases <a,b> --location <path> --observe <text>]
-  latch exam <card> --cwd <repo>
-  latch exam draft <card> --cwd <repo>
-  latch card capture-naive <card> --cwd <repo> --source <path>
-  latch card promote <card> --cwd <repo>
-  latch decide --cwd <repo> --file <decision.json>
+  latch exam <card>
+  latch exam draft <card>
+  latch card capture-naive <card> --source <path>
+  latch card promote <card>
+  latch decide --file <decision.json>
   latch decide new [--out <file>]
-  latch decide choose <decision> <option> --cwd <repo> [--rationale <text>]
-  latch decide adopt <choose-id>|--main --cwd <repo>
-  latch decide speculate <decision> <option> --text <text> --cwd <repo>
-  latch decide reconcile <decision> <option> --predicted <sig> --realized <sig> --cwd <repo>
-  latch timeline --cwd <repo> [--json] [--verify]
+  latch decide choose <decision> <option> [--rationale <text>]
+  latch decide adopt <choose-id>|--main
+  latch decide speculate <decision> <option> --text <text>
+  latch decide reconcile <decision> <option> --predicted <sig> --realized <sig>
+  latch timeline [--json] [--verify]
   latch listen [--json] [--all]          谁在跑：端口 → 进程 → 工作树。只读
-  latch what-if <route> --cwd <repo> [--k 1|2] [--json]
+  latch what-if <route> [--k 1|2] [--json]
   投影：给定假设前提，编译表会走到哪些结局。不执行、不写回执
-  latch projected <route> --cwd <repo> [--pin <atom>=true|false] [--slot <id>=pass|fail] [--json]
-  latch bot next --cwd <repo>             一轮只给一个下一步。JSON 后接「下一步：」
+  latch projected <route> [--pin <atom>=true|false] [--slot <id>=pass|fail] [--json]
+  latch bot next [--cwd <repo>]           一轮只给一个下一步。JSON 后接「下一步：」
 
 窗口 window：
   worktree（默认）| staged | last-commit | range:<ref> | fixture:<file> | evidence:<dir>
@@ -94,7 +110,14 @@ function usage() {
 function usageShort() {
   console.log(`Latch
 
-  latch use <path>
+  在仓库目录里直接运行，不需要 --cwd。命令会从当前目录向上找 git 根。
+  一个仓库 = 一份 latch.json（入库）+ 一个 .latch/（本地状态）。
+
+  latch init                              写 latch.json 并登记本仓库
+  latch status                            清单、纪律、hook、下一步
+  latch sync [--write]                    按 latch.json 的 hooks 对齐磁盘
+  latch migrate [--write]                 旧 latch.policy.json → latch.json
+  latch use                               把当前仓库设为默认目标
   latch task "<要做什么>" --once|--lasting [--writable <path>] [--fact <文字> --source <path>]
   latch map "<说法>"
   latch map add
@@ -105,7 +128,9 @@ function usageShort() {
   latch listen                            谁在跑、在哪个目录
   latch next
   latch daily
-  latch help all    打印维护命令`);
+  latch help all    打印维护命令
+
+  在别的目录里跑时再加 --cwd <repo>。`);
 }
 
 type Args = { positional: string[]; flags: Record<string, string | boolean> };
@@ -138,6 +163,23 @@ function str(flags: Args["flags"], key: string, fallback = ""): string {
   return typeof v === "string" ? v : fallback;
 }
 
+/**
+ * The repo a command means when `--cwd` is absent: where the caller stands.
+ *
+ * `--cwd` exists for agents and scripts that run from another directory. For a
+ * person who has already `cd`-ed into the repo it is pure ceremony, so every
+ * command that writes into a repo defaults to `.` and resolves the git root —
+ * a subdirectory must not grow its own `.latch/`.
+ */
+function repoDir(flags: Args["flags"]): string {
+  return gitRoot(path.resolve(str(flags, "cwd") || process.cwd()));
+}
+
+/** Like repoDir, but refuses a repo that has no valid `latch.json`. */
+async function managedDir(flags: Args["flags"]): Promise<string> {
+  return requireConfig(repoDir(flags));
+}
+
 function flag(flags: Args["flags"], key: string): boolean {
   return flags[key] === true || typeof flags[key] === "string";
 }
@@ -159,34 +201,36 @@ function gitTop(cwd: string): string | null {
   return result.stdout.trim() || null;
 }
 
-async function hasLatchMark(root: string): Promise<boolean> {
-  try {
-    await fs.access(path.join(root, "latch.policy.json"));
-    return true;
-  } catch {
-    // no policy file
-  }
-  try {
-    const stat = await fs.stat(path.join(root, ".latch"));
-    return stat.isDirectory();
-  } catch {
-    return false;
-  }
+/**
+ * Strict gate: a repo is usable only when `latch.json` exists and validates.
+ * A legacy `latch.policy.json` is refused with the exact command that converts
+ * it, so a repo cannot keep running on a format the docs no longer describe.
+ */
+async function requireConfig(repo: string): Promise<string> {
+  const state = await readConfigState(repo);
+  if (state.state === "legacy") throw new RepoError(LEGACY_CONFIG_HINT);
+  if (state.state === "missing") throw new RepoError(MISSING_CONFIG_HINT);
+  return repo;
 }
 
-/** --cwd, else a marked git root, else settings.current. */
+/** --cwd, else a configured git root, else settings.current. */
 export async function resolveRepo(flags: Args["flags"], cwd: string): Promise<string> {
   if ("cwd" in flags) {
     const explicit = flags.cwd;
     if (typeof explicit !== "string" || !explicit.trim()) throw new RepoError(NO_REPO);
-    return gitRoot(path.resolve(cwd, explicit));
+    return requireConfig(gitRoot(path.resolve(cwd, explicit)));
   }
   const top = gitTop(cwd);
-  if (top && (await hasLatchMark(top))) return top;
+  if (top) {
+    const state = await readConfigState(top);
+    if (state.state === "legacy") throw new RepoError(LEGACY_CONFIG_HINT);
+    if (state.state === "ok") return top;
+  }
   const settings = await loadSettings();
   if (typeof settings.current === "string" && path.isAbsolute(settings.current)) {
-    return gitRoot(settings.current);
+    return requireConfig(gitRoot(settings.current));
   }
+  if (top) throw new RepoError(MISSING_CONFIG_HINT);
   throw new RepoError(NO_REPO);
 }
 
@@ -203,6 +247,7 @@ async function printNext(repo: string, asJson: boolean): Promise<number> {
       : result.reason.replace(/\s+/g, " ").trim() || result.action;
   output(repo);
   output(why);
+  // Printed even when empty: agents parse this line as a fixed protocol.
   output(`下一步：${result.next}`);
   return result.exitCode;
 }
@@ -226,6 +271,17 @@ async function readOpenTask(repo: string): Promise<TaskDocument | null> {
     return parsed as TaskDocument;
   } catch {
     return null;
+  }
+}
+
+async function toolVersion(): Promise<string> {
+  try {
+    const raw = JSON.parse(
+      await fs.readFile(path.join(LATCH_ROOT, "package.json"), "utf8"),
+    ) as { version?: unknown };
+    return typeof raw.version === "string" ? raw.version : "0.0.0";
+  } catch {
+    return "0.0.0";
   }
 }
 
@@ -349,8 +405,9 @@ async function cmdSlot(args: Args): Promise<number> {
 }
 
 async function cmdHooks(args: Args): Promise<number> {
-  if (args.positional[0] !== "install") {
-    console.error("用法：latch hooks install --target <id> [--route <name>]");
+  const action = args.positional[0];
+  if (action !== "install" && action !== "remove") {
+    console.error("用法：latch hooks install|remove --target <id> [--route <name>]");
     return 2;
   }
   const targetId = str(args.flags, "target");
@@ -360,13 +417,115 @@ async function cmdHooks(args: Args): Promise<number> {
     console.error(`未知 target: ${targetId}`);
     return 2;
   }
-  const routeName = str(args.flags, "route", "daily");
-  const { written, warnings } = await installHooks(target.path, routeName, {
+  // The manifest is the source of truth. `hooks install` now means "declare
+  // these providers and apply", so the next reader sees intent in latch.json
+  // instead of having to infer it from files another tool owns.
+  const enable = action === "install";
+  for (const provider of ["claude", "cursor", "git"] as HookProvider[]) {
+    await setHookProvider(target.path, provider, enable);
+  }
+  const result = await applySync(target.path, {
+    route: str(args.flags, "route", "daily"),
     window: str(args.flags, "window", "worktree"),
   });
-  for (const f of written) output(`已写入 ${f}`);
-  for (const w of warnings) output(`注意：${w}`);
-  output("提示：hook 会阻断操作。先用 latch route daily --print 看它会拦什么，再安装。");
+  output(`清单：${CONFIG_FILE} 已更新 hooks = ${enable ? "true" : "false"}`);
+  for (const f of result.written) output(`已写入 ${f}`);
+  for (const f of result.removed) output(`已移除 ${f}`);
+  for (const w of result.warnings) output(`注意：${w}`);
+  if (enable) {
+    output("提示：hook 会阻断操作。先用 latch route daily --print 看它会拦什么，再安装。");
+  }
+  return 0;
+}
+
+function formatPlan(plan: Awaited<ReturnType<typeof migrateRepo>>): string {
+  if (!plan) return "没有可迁移的 " + LEGACY_POLICY_FILE;
+  return [
+    `从 ${LEGACY_POLICY_FILE} 迁移到 ${CONFIG_FILE}：`,
+    JSON.stringify(plan.config, null, 2),
+    plan.removeLegacy ? `将删除 ${LEGACY_POLICY_FILE}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function cmdMigrate(args: Args): Promise<number> {
+  const repo = repoDir(args.flags);
+  const write = flag(args.flags, "write");
+  let skillsDir: string | undefined;
+  const settings = await loadSettings();
+  const target = settings.targets.find((t) => path.resolve(t.path) === path.resolve(repo));
+  if (target) skillsDir = target.skillDir;
+  const plan = await migrateRepo(repo, { write, skillsDir });
+  if (!plan) {
+    output(`没有可迁移的 ${LEGACY_POLICY_FILE}（已经使用 ${CONFIG_FILE}，或还没运行过 init）`);
+    return 0;
+  }
+  output(formatPlan(plan));
+  output(write ? `已写入 ${CONFIG_FILE}` : `这是预演。加 --write 落盘。`);
+  return 0;
+}
+
+async function cmdSync(args: Args): Promise<number> {
+  const repo = await managedDir(args.flags);
+  const write = flag(args.flags, "write");
+  const plan = await planSync(repo);
+  const describe = (list: HookProvider[]) => (list.length ? list.join(", ") : "无");
+  output(`Latch · sync ${repo}`);
+  output(`清单声明：${describe([...plan.install, ...plan.already])}`);
+  output(`磁盘已有：${describe([...plan.already, ...plan.undeclared])}`);
+  output(`将安装：${describe(plan.install)}`);
+  output(`将移除：${describe(plan.remove)}`);
+  if (!write) {
+    output("");
+    output("这是预演。加 --write 落盘。");
+    return 0;
+  }
+  const result = await applySync(repo, {
+    route: str(args.flags, "route", "daily"),
+    window: str(args.flags, "window", "worktree"),
+  });
+  for (const f of result.written) output(`已写入 ${f}`);
+  for (const f of result.removed) output(`已移除 ${f}`);
+  for (const k of result.kept) output(`保留：${k}`);
+  for (const w of result.warnings) output(`注意：${w}`);
+  return 0;
+}
+
+async function cmdStatus(args: Args): Promise<number> {
+  const repo = await managedDir(args.flags);
+  const config = await readConfig(repo);
+  const installed = await installedProviders(repo);
+  const declared = (["claude", "cursor", "git"] as HookProvider[]).filter(
+    (p) => config.hooks?.[p] === true,
+  );
+  const view = await loopView(repo);
+  const data = {
+    repo,
+    config: path.join(repo, CONFIG_FILE),
+    discipline: config.discipline,
+    hooks: { declared, installed },
+    next: view.next,
+    nextKind: view.nextKind,
+  };
+  if (flag(args.flags, "json")) {
+    output(JSON.stringify(data, null, 2));
+    return 0;
+  }
+  output(`Latch · status`);
+  output(`仓库：${repo}`);
+  output(`清单：${CONFIG_FILE}`);
+  output(
+    config.discipline.enabled
+      ? `纪律：已启用 · moduleConstCase=${config.discipline.moduleConstCase}`
+      : "纪律：未启用",
+  );
+  output(`hook 声明：${declared.length ? declared.join(", ") : "无"}`);
+  output(`hook 已装：${installed.length ? installed.join(", ") : "无"}`);
+  if (declared.length !== installed.length || declared.some((p) => !installed.includes(p))) {
+    output("  （与声明不一致，运行 latch sync 查看差异）");
+  }
+  if (view.next) output(`下一步：${view.next}`);
   return 0;
 }
 
@@ -432,7 +591,7 @@ async function cmdTaskShort(args: Args): Promise<number> {
 async function cmdTask(args: Args): Promise<number> {
   const action = args.positional[0];
   if (action !== "check" && action !== "open") return cmdTaskShort(args);
-  const cwd = path.resolve(str(args.flags, "cwd", process.cwd()));
+  const cwd = await managedDir(args.flags);
   if (action === "check") {
     const result = await runRoute("task", cwd, {
       window: str(args.flags, "window", "worktree"),
@@ -568,10 +727,10 @@ async function cmdMap(args: Args): Promise<number> {
   const app = args.positional[0];
   const query = str(args.flags, "query");
   if (!app || !query) {
-    console.error("用法：latch map <app> --query <text> --cwd <repo>");
+    console.error("用法：latch map <app> --query <text>");
     return 2;
   }
-  const cwd = path.resolve(str(args.flags, "cwd", process.cwd()));
+  const cwd = await managedDir(args.flags);
   const map = await readMapForRepo(cwd, app);
   const issues = validateMap(map);
   if (issues.length) {
@@ -631,13 +790,7 @@ async function cmdCard(args: Args): Promise<number> {
 
 async function cmdSession(args: Args): Promise<number> {
   const action = args.positional[0];
-  const cwd = str(args.flags, "cwd");
-  if (!cwd) {
-    console.error(
-      "用法：latch session open --cwd <repo> --target <app> | step --cwd <repo> --at <location> --position <位置> --observe <文字> --evidence <文件> | end --cwd <repo>",
-    );
-    return 2;
-  }
+  const cwd = await managedDir(args.flags);
   try {
     if (action === "open") {
       const doc = await openSession(path.resolve(cwd), str(args.flags, "target"));
@@ -669,7 +822,7 @@ async function cmdSession(args: Args): Promise<number> {
     return e instanceof SessionError ? 2 : 1;
   }
   console.error(
-    "用法：latch session open --cwd <repo> --target <app> | step --cwd <repo> --at <location> --position <位置> --observe <文字> --evidence <文件> | end --cwd <repo>",
+    "用法：latch session open --target <app> | step --at <location> --position <位置> --observe <文字> --evidence <文件> | end   （在当前目录；或用 --cwd <repo>）",
   );
   return 2;
 }
@@ -754,11 +907,9 @@ async function cmdDaily(args: Args): Promise<number> {
 }
 
 async function cmdUse(args: Args): Promise<number> {
-  const target = args.positional[0];
-  if (!target) {
-    console.error("用法：latch use <path>");
-    return 2;
-  }
+  // `latch use` with no argument means "this directory", which is what someone
+  // who just changed into the repo wants.
+  const target = args.positional[0] ?? process.cwd();
   try {
     output(await useRepo(target));
     return 0;
@@ -770,19 +921,13 @@ async function cmdUse(args: Args): Promise<number> {
 
 async function cmdDecide(args: Args): Promise<number> {
   const action = args.positional[0];
-  const cwd = str(args.flags, "cwd");
+  const cwd = await managedDir(args.flags);
   try {
     if (action === "new") {
       output(await writeDecisionTemplate(str(args.flags, "out") || undefined));
       return 0;
     }
-    if (!cwd) {
-      console.error(
-        "用法：latch decide --cwd <repo> --file <decision.json> | choose <decision> <option> | adopt <id>|--main | speculate | reconcile | new",
-      );
-      return 2;
-    }
-    const repo = gitRoot(path.resolve(cwd));
+    const repo = cwd;
     if (action === "choose") {
       const decision = args.positional[1];
       const option = args.positional[2];
@@ -838,14 +983,14 @@ async function cmdDecide(args: Args): Promise<number> {
     }
     const file = str(args.flags, "file");
     if (!file) {
-      console.error("用法：latch decide --cwd <repo> --file <decision.json>");
+      console.error("用法：latch decide --file <decision.json>");
       return 2;
     }
     await ensureTimelineDir(repo);
     const node = await appendDecisionFile(repo, file);
     output(`已记录决定 ${node.id} · ${node.title}`);
     for (const option of node.options) output(`  ${option.id}  ${option.label}`);
-    output("下一步：latch decide choose <decision> <option> --cwd " + repo);
+    output("下一步：latch decide choose <decision> <option>");
     return 0;
   } catch (e) {
     console.error(e instanceof DecisionError ? e.message : e instanceof Error ? e.message : String(e));
@@ -854,8 +999,7 @@ async function cmdDecide(args: Args): Promise<number> {
 }
 
 async function cmdTimeline(args: Args): Promise<number> {
-  const cwd = str(args.flags, "cwd", process.cwd());
-  const repo = gitRoot(path.resolve(cwd));
+  const repo = await managedDir(args.flags);
   const timeline = await readTimeline(repo);
   if (flag(args.flags, "verify")) {
     const issues = verifyTimeline(timeline.nodes);
@@ -1187,18 +1331,18 @@ async function cmdNext(args: Args): Promise<number> {
 }
 
 async function cmdInit(args: Args): Promise<number> {
-  const cwd = str(args.flags, "cwd");
-  if (!cwd) {
-    console.error("用法：latch init --cwd <repo> [--case screaming-snake|camel|off]");
-    return 2;
-  }
+  const cwd = repoDir(args.flags);
   const mode = str(args.flags, "case", "screaming-snake");
   if (!(MODULE_CONST_CASES as readonly string[]).includes(mode)) {
     console.error("moduleConstCase 只能是 screaming-snake / camel / off");
     return 2;
   }
   try {
-    const result = await initRepo(cwd, { moduleConstCase: mode as ModuleConstCase });
+    const result = await initRepo(cwd, {
+      moduleConstCase: mode as ModuleConstCase,
+      // Hints can be pasted as-is when the caller is standing in the repo.
+      absoluteHints: "cwd" in args.flags,
+    });
     output(result.lines.join("\n"));
     return 0;
   } catch (e) {
@@ -1208,23 +1352,23 @@ async function cmdInit(args: Args): Promise<number> {
 }
 
 async function cmdBot(args: Args): Promise<number> {
-  if (args.positional[0] !== "next" || !str(args.flags, "cwd")) {
-    console.error("用法：latch bot next --cwd <repo>");
+  if (args.positional[0] !== "next") {
+    console.error("用法：latch bot next [--cwd <repo>]");
     return 2;
   }
-  const result = await botNext(path.resolve(str(args.flags, "cwd")));
+  const result = await botNext(await managedDir(args.flags));
   output(JSON.stringify(result));
   output(`下一步：${result.next}`);
   return result.exitCode;
 }
 
 async function cmdTarget(args: Args): Promise<number> {
-  if (args.positional[0] !== "add" || !args.positional[1]) {
-    console.error("用法：latch target add <path> [--id <id>] [--skill-dir <dir>]");
+  if (args.positional[0] !== "add") {
+    console.error("用法：latch target add [<path>] [--id <id>] [--skill-dir <dir>]");
     return 2;
   }
   try {
-    const { target, created } = await addTarget(args.positional[1], {
+    const { target, created } = await addTarget(args.positional[1] ?? process.cwd(), {
       id: str(args.flags, "id") || undefined,
       skillDir: str(args.flags, "skill-dir") || undefined,
     });
@@ -1243,6 +1387,10 @@ async function cmdTarget(args: Args): Promise<number> {
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const lead = argv[0];
+  if (lead === "--version" || lead === "-v") {
+    output(`latch ${await toolVersion()}`);
+    return 0;
+  }
   const cmd = lead && !lead.startsWith("--") ? lead : undefined;
   const args = parseArgs(cmd ? argv.slice(1) : argv);
   switch (cmd) {
@@ -1299,6 +1447,12 @@ async function main(): Promise<number> {
       return cmdTimeline(args);
     case "listen":
       return cmdListen(args);
+    case "migrate":
+      return cmdMigrate(args);
+    case "sync":
+      return cmdSync(args);
+    case "status":
+      return cmdStatus(args);
     case "what-if":
       return cmdWhatIf(args);
     case "projected":
@@ -1316,8 +1470,12 @@ async function main(): Promise<number> {
           return printNext(repo, flag(args.flags, "json"));
         } catch (e) {
           if (e instanceof RepoError) {
-            usageShort();
-            return 0;
+            if (e.message === NO_REPO) {
+              usageShort();
+              return 0;
+            }
+            console.error(e.message);
+            return 2;
           }
           throw e;
         }
@@ -1331,6 +1489,11 @@ main()
   .then((code) => process.exit(code))
   .catch((e) => {
     if (e instanceof RepoError) {
+      console.error(e.message);
+      process.exit(2);
+    }
+    // A missing or legacy manifest is a configuration error, not a crash.
+    if (e instanceof Error && (e.message === MISSING_CONFIG_HINT || e.message === LEGACY_CONFIG_HINT)) {
       console.error(e.message);
       process.exit(2);
     }

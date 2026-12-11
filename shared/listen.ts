@@ -314,6 +314,7 @@ function repoResolver(): (cwd: string | null) => string | null {
  */
 function managedRepo(root: string | null): boolean {
   if (!root) return false;
+  if (fs.existsSync(path.join(root, "latch.json"))) return true;
   if (fs.existsSync(path.join(root, "latch.policy.json"))) return true;
   try {
     return fs.statSync(path.join(root, ".latch")).isDirectory();

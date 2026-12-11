@@ -19,7 +19,7 @@ import type { RouteDefinition, RouteLink } from "./route.js";
 import { validateRoute } from "./schema.js";
 import { collectSnapshot, SnapshotError, type Snapshot } from "./snapshot.js";
 import { noteSightings, routeDeclaresSlot } from "./card.js";
-import { LeaseError, acquireLease, gitRoot, stampLease } from "./lease.js";
+import { LeaseError, acquireLease, cwdFlag, gitRoot, stampLease } from "./lease.js";
 import { runMapFollow } from "./map.js";
 import { formatRunOutput, runDomain } from "./runner.js";
 import { routeFixturesDir } from "./paths.js";
@@ -473,17 +473,18 @@ export async function runRoute(
 }
 
 function stopHint(linkId: string, repo: string): string | null {
+  const at = cwdFlag(repo);
   if (linkId === "absent") {
-    return `下一步：latch task open --cwd ${repo} --intent "<要做什么>" --durability once --writable <path>`;
+    return `下一步：latch task open --intent "<要做什么>" --durability once --writable <path>${at}`;
   }
   if (linkId === "breach") {
     return `下一步：要改的路径放进 --writable，或先提交不属于这次任务的文件`;
   }
   if (linkId === "inactive") {
-    return `下一步：latch init --cwd ${repo}`;
+    return `下一步：latch init${at}`;
   }
   if (linkId === "miss" || linkId === "ambiguous" || linkId === "unset") {
-    return `下一步：latch map desk --query "<说法>" --cwd ${repo}`;
+    return `下一步：latch map desk --query "<说法>"${at}`;
   }
   if (linkId === "stop-discipline") {
     return "下一步：按 diff 改掉违纪，再重跑同一条路由";

@@ -12,19 +12,38 @@ npm run dev            # API :8787（仅 127.0.0.1）+ Web :5173
 :5173 的页面只是库，只读列出技能和静态域。agent 运行 `latch next`、`latch map`、`latch map add`、`latch task`、`latch prove`、`latch daily`。也可以直接用命令：
 
 ```bash
-latch init --cwd <repo>
-latch task open --cwd <repo> --intent "看笔记" --durability once --writable NOTES.md
-latch session open --cwd <repo> --target desk
-latch session step --cwd <repo> --at NOTES.md --position NOTES.md --observe "打开笔记文件" --evidence NOTES.md
-latch map desk --query "笔记" --cwd <repo>
-latch route daily --cwd <repo>
+cd <repo>
+latch init
+latch status
+latch task open --intent "看笔记" --durability once --writable NOTES.md
+latch session open --target desk
+latch session step --at NOTES.md --position NOTES.md --observe "打开笔记文件" --evidence NOTES.md
+latch map desk --query "笔记"
+latch route daily
 ```
 
-`init` 会写入 `latch.policy.json`（还没有的话）、`.latch/map.json` 空模板（还没有的话）、一份 `AGENTS.md` 空约定（还没有的话），并把仓库登记进本机 `settings.json`。它不安装 hook。hook 会带上会话锁，直到 `latch session end`。等 `daily` 的退出码符合预期再装：
+**命令默认作用于当前目录，并向上找 git 根**，所以子目录里跑也不会多出 `.latch/`。`--cwd <repo>` 只给两种情况用：agent 或脚本不在仓库里，或者要操作另一个已登记的仓库。
+
+一个仓库由两样东西描述：
+
+```text
+latch.json     入库，人写。纪律、hook、技能目录
+.latch/        不入库，工具写。地图、任务、会话、租约、时间线、回执
+```
+
+本机登记过哪些仓库在 `~/.config/latch/config.json`（`LATCH_CONFIG` 可改），不再放在工具源码里。
+
+`init` 写 `latch.json`、`.latch/map.json` 空模板、一份 `AGENTS.md` 空约定，把 `.latch/` 加进 `.git/info/exclude`，并登记本机配置。它不安装 hook。hook 会带上会话锁，直到 `latch session end`。等 `daily` 的退出码符合预期，再在 `latch.json` 里声明并同步：
+
+```json
+{ "hooks": { "claude": true, "cursor": true } }
+```
 
 ```bash
-latch hooks install --target <id>
+latch sync --write      # 按清单安装/移除；不加 --write 只预演
 ```
+
+`latch.json` 缺失时命令会拒绝运行并提示 `latch init`；旧仓库会提示 `latch migrate --write`。这是有意的：配置只有一处，不能两套格式并存。
 
 被拦住时，日志里有一行「下一步」。改动纪律的开关和四条规则见 [docs/change-discipline.md](docs/change-discipline.md)。
 
@@ -38,22 +57,23 @@ npm run build
 
 方案与调研见 [PLAN.md](PLAN.md)、[docs/v2-loop.md](docs/v2-loop.md)。下一版方向见 [docs/v3-direction.md](docs/v3-direction.md)。
 分支时间线的设计与边界见 [docs/v4-branching.md](docs/v4-branching.md)。
+清单文件与本机配置的设计见 [docs/v5-manifest.md](docs/v5-manifest.md)。
 
 ## 时间线
 
-`latch timeline --cwd <repo>` 打开分支时间线：一条线是你走过的决定与门禁，旁边的线是
+`latch timeline` 打开分支时间线：一条线是你走过的决定与门禁，旁边的线是
 「如果当初选了另一条」的设想。投影由编译表按假设重算，标 `SPECULATIVE PROJECTION`；
 判定只来自真实 run。
 
 ```bash
-latch decide new --cwd <repo>                        # 写一份决定文件模板
-latch decide --cwd <repo> --file decision.json        # 记录决定（≥2 个选项）
-latch decide choose <decision> <option> --cwd <repo>  # 采纳，开一条新线
+latch decide new                                    # 写一份决定文件模板
+latch decide --file decision.json                   # 记录决定（≥2 个选项）
+latch decide choose <decision> <option>             # 采纳，开一条新线
 latch decide speculate <decision> <option> --text <设想>
 latch decide reconcile <decision> <option> --predicted <sig> --realized <sig>
 
-latch projected <route> --cwd <repo> [--pin <atom>=true] [--slot <id>=pass]
-latch what-if <route> --cwd <repo> [--k 1|2]         # 翻一个原子，看最近的替代结局
+latch projected <route> [--pin <atom>=true] [--slot <id>=pass]
+latch what-if <route> [--k 1|2]                     # 翻一个原子，看最近的替代结局
 ```
 
 Web 默认落在 `/timeline`。它只有两个写入：记录决定、采纳选项；不能产生或修改判定。
@@ -94,22 +114,22 @@ latch check change-discipline
 latch check daily
 
 # 读取当前事实快照的原子真值
-latch atoms --cwd <repo> --window worktree
+latch atoms --window worktree
 
 # 只打印编译结果，不执行、不写回执
-latch route change-discipline --cwd <repo> --print
+latch route change-discipline --print
 
 # 日常入口：任务契约 →（policy 打开且有改动时）改动纪律 → 功能地图
-latch route daily --cwd <repo> --window worktree
+latch route daily --window worktree
 
-# 显式跑改动纪律（没有 latch.policy.json 时退出 1）
-latch route change-discipline --cwd <repo> --window worktree
+# 显式跑改动纪律（latch.json 里 discipline.enabled=false 时退出 1）
+latch route change-discipline --window worktree
 
 # 回答具名 slot（唯一的模型写入通道，绑定 snapshotHash / routeHash / atomsHash）
-latch slot daily style-drift=pass --cwd <repo>
+latch slot daily style-drift=pass
 
 # 为什么命中这条 link
-latch explain change-discipline --cwd <repo>
+latch explain change-discipline
 
 # 规则说明层必须点名路由
 latch rule change-discipline --route daily
@@ -117,11 +137,18 @@ latch rule change-discipline --route daily
 # 体检：挂载归属、发现检查、hook 状态、linkmap 新鲜度、规范校验
 latch doctor
 
+# 清单与磁盘对齐、当前状态、旧格式迁移
+latch status
+latch sync [--write]
+latch migrate [--write]
+
 # 机器人一轮：stdout 一条 JSON，只做下一行「下一步：」
-latch bot next --cwd <repo>
+latch bot next
 ```
 
-目标仓库要让改动纪律在 `daily` 里生效，在仓库根目录放 `latch.policy.json`。没有这份文件时，`daily` 跳过纪律。说明见 [docs/change-discipline.md](docs/change-discipline.md)。本机挂载目标写在 `settings.json`（不入库，从 `settings.example.json` 复制）。
+以上都在目标仓库目录里跑。要操作另一个已登记的仓库，加 `--cwd <repo>`。
+
+改动纪律由仓库根目录的 `latch.json` 决定：`discipline.enabled` 为真时 `daily` 会跑纪律，为假时跳过。没有 `latch.json` 时命令直接拒绝，不会静默跳过。说明见 [docs/change-discipline.md](docs/change-discipline.md)。本机登记的目标仓库在 `~/.config/latch/config.json`。
 
 窗口 `--window`：`worktree`（含未跟踪新文件）| `staged` | `last-commit` | `range:<ref>` | `fixture:<file>`。
 
@@ -154,7 +181,7 @@ web/src/pages/LibraryPage.tsx   # 库，只读
 
 ## v1 状态
 
-- 静态域 `change-discipline`：4 条原子 assert + 1 个 slot。是否生效由目标仓库的 `latch.policy.json` 决定
+- 静态域 `change-discipline`：4 条原子 assert + 1 个 slot。是否生效由目标仓库的 `latch.json` 决定
 - 路由 `change-discipline`：入口 19 种可行赋值，槽位阶段 6 种。`daily` 在契约之后接同一组检查；policy 没开或没有代码改动则跳到功能地图
 - 网页只是库，只读。agent 运行 `latch next`、`latch map`、`latch map add`、`latch task`、`latch prove`、`latch daily`
 - 测试覆盖快照、七项体检、slot 生命周期、hook fail-closed、初始化和日常回路，以 `npm test` 为准

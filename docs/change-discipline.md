@@ -2,21 +2,23 @@
 
 Latch 不内置任何一个具体仓库。改动纪律是一组固定检查，开关在目标仓库自己的根目录。
 
-## policy
+## 清单
 
-`latch.policy.json`：
+`latch.json` 的 `discipline` 块：
 
 ```json
 {
   "version": 1,
-  "changeDiscipline": {
+  "discipline": {
     "enabled": true,
     "moduleConstCase": "screaming-snake"
   }
 }
 ```
 
-- 文件不存在，或 `enabled` 不是 true：`daily` 跳过这组检查。显式 `latch route change-discipline` 退出码 1，原因是未配置或未启用。
+- 文件不存在：命令拒绝运行，退出码 2，提示 `latch init`。v5 起没有「静默跳过」这条路。
+- 还是旧的 `latch.policy.json`：同样拒绝，提示 `latch migrate --write`。
+- `enabled` 不是 true：`daily` 跳过这组检查。显式 `latch route change-discipline` 退出码 1，原因是未启用。
 - 文件存在但写错：快照采集失败，路由退出码 3。写错不能被当成「没开」。
 - `moduleConstCase` 只能是 `screaming-snake`、`camel` 或 `off`。它只决定模块常量那一条的方向，不能增删另外三条。
 - policy 计入快照哈希。改 policy 会让已经答过的 `style-drift` 作废。

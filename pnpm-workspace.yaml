@@ -1,0 +1,4 @@
+# pnpm 11 requires an explicit allowlist before a dependency may run build
+# scripts. esbuild ships a native binary installer; vite and tsx both need it.
+allowBuilds:
+  esbuild: true

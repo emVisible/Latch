@@ -2,7 +2,7 @@
 name: diff-module-const
 description: >-
   Stop a module-level constant whose case fights the repo convention. Use when
-  reviewing a new literal const and latch.policy.json sets moduleConstCase.
+  reviewing a new literal const and latch.json sets discipline.moduleConstCase.
 disable-model-invocation: true
 ---
 

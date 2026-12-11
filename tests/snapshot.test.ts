@@ -99,7 +99,7 @@ test("module const case follows policy and an invalid policy fails closed", asyn
 
   const repo = await makeRepo();
   try {
-    await fs.writeFile(path.join(repo, "latch.policy.json"), "{");
+    await fs.writeFile(path.join(repo, "latch.json"), "{");
     await assert.rejects(() => collectSnapshot(repo, "worktree"), SnapshotError);
   } finally {
     await cleanup(repo);

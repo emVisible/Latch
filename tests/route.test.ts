@@ -73,7 +73,7 @@ test("no policy blocks the explicit route; no changes pass without a slot", asyn
     assert.equal(disabled.linkId, "inactive");
 
     await writePolicy(repo);
-    execFileSync("git", ["-C", repo, "add", "latch.policy.json"]);
+    execFileSync("git", ["-C", repo, "add", "latch.json"]);
     execFileSync(
       "git",
       ["-C", repo, "-c", "user.email=p@l.test", "-c", "user.name=p", "commit", "-qm", "policy"],
@@ -192,7 +192,7 @@ test("daily skips discipline without a policy and blocks a breach when enabled",
     await writeTaskFile(repo, {
       intent: "看笔记",
       durability: "once",
-      writable: ["NOTES.md", "bad.tsx", "latch.policy.json"],
+      writable: ["NOTES.md", "bad.tsx", "latch.json"],
       returns: [],
     });
     await fs.writeFile(path.join(repo, "NOTES.md"), "notes\n");
@@ -227,7 +227,7 @@ test("daily with a harmless change waits for style-drift, then finishes the map"
     await writeTaskFile(repo, {
       intent: "看笔记",
       durability: "once",
-      writable: ["NOTES.md", "note.ts", "latch.policy.json"],
+      writable: ["NOTES.md", "note.ts", "latch.json"],
       returns: [],
     });
     await fs.writeFile(path.join(repo, "NOTES.md"), "notes\n");

@@ -5,11 +5,17 @@ import { spawnSync } from "node:child_process";
 import { repoLatch } from "./paths.js";
 import {
   canonicalPolicy,
+  policyOfConfig,
   validatePolicy,
   validateTask,
   type LatchPolicy,
   type TaskDocument,
 } from "./schema.js";
+import {
+  LEGACY_CONFIG_HINT,
+  MISSING_CONFIG_HINT,
+  readConfigState,
+} from "./config.js";
 import { readSession, SessionError, type SessionDocument } from "./session.js";
 import { enrichResolution } from "./map.js";
 
@@ -208,38 +214,45 @@ function makeSnapshot(
 }
 
 export async function readPolicy(repo: string): Promise<LatchPolicy | null> {
-  const file = path.join(repo, "latch.policy.json");
-  let raw: string;
+  // Strict on purpose: a repo without `latch.json` is not configured, and the
+  // old policy file must go through `latch migrate` rather than keep working.
+  // See docs/v5-manifest.md, decision 3.
+  let state: Awaited<ReturnType<typeof readConfigState>>;
   try {
-    raw = await fs.readFile(file, "utf8");
+    state = await readConfigState(repo);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new SnapshotError(`无法读取 latch.policy.json：${String(e)}`);
+    // One error type at this layer: callers already handle SnapshotError.
+    throw new SnapshotError(e instanceof Error ? e.message : String(e));
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (e) {
-    throw new SnapshotError(`latch.policy.json 不是 JSON：${String(e)}`);
-  }
-  const issues = validatePolicy(parsed);
-  if (issues.length) throw new SnapshotError(issues.join("；"));
-  return canonicalPolicy(parsed as LatchPolicy);
+  if (state.state === "ok") return policyOfConfig(state.config);
+  if (state.state === "legacy") throw new SnapshotError(LEGACY_CONFIG_HINT);
+  throw new SnapshotError(MISSING_CONFIG_HINT);
 }
 
 export async function inspectPolicy(
   repo: string,
-): Promise<{ ok: boolean; text: string }> {
+): Promise<{ ok: boolean; text: string; state: "ok" | "legacy" | "missing" }> {
   try {
-    const policy = await readPolicy(repo);
-    if (!policy) return { ok: true, text: "未启用（无 latch.policy.json）" };
-    if (!policy.changeDiscipline.enabled) return { ok: true, text: "未启用" };
-    return {
-      ok: true,
-      text: `已启用 · moduleConstCase=${policy.changeDiscipline.moduleConstCase}`,
-    };
+    const state = await readConfigState(repo);
+    if (state.state === "missing") return { ok: false, text: MISSING_CONFIG_HINT, state: "missing" };
+    if (state.state === "legacy") return { ok: false, text: LEGACY_CONFIG_HINT, state: "legacy" };
+    const policy = policyOfConfig(state.config);
+    const hooks = state.config.hooks ?? {};
+    const on = Object.entries(hooks)
+      .filter(([, v]) => v === true)
+      .map(([k]) => k);
+    const parts = [policy.changeDiscipline.enabled ? "已启用" : "未启用"];
+    if (policy.changeDiscipline.enabled) {
+      parts.push(`moduleConstCase=${policy.changeDiscipline.moduleConstCase}`);
+    }
+    parts.push(`hooks=${on.length ? on.join(",") : "无"}`);
+    return { ok: true, text: parts.join(" · "), state: "ok" };
   } catch (e) {
-    return { ok: false, text: e instanceof SnapshotError ? e.message : String(e) };
+    return {
+      ok: false,
+      text: e instanceof Error ? e.message : String(e),
+      state: "missing",
+    };
   }
 }
 

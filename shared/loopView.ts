@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { atomReachableOnDaily, listCards, readCard } from "./card.js";
 import { enrichResolution, readMapForRepo } from "./map.js";
+import { cwdFlag } from "./lease.js";
 import { repoLatch } from "./paths.js";
 import { readSession, SessionError, type SessionDocument } from "./session.js";
 import type { SnapshotMap } from "./snapshot.js";
@@ -83,19 +84,19 @@ function decide(view: Omit<LoopView, "next" | "nextKind">): { nextKind: LoopView
   if (!view.task) {
     return {
       nextKind: "task",
-      next: `latch task open --cwd ${view.cwd} --intent "<要做什么>" --durability once --writable <path>`,
+      next: `latch task open --intent "<要做什么>" --durability once --writable <path>${cwdFlag(view.cwd)}`,
     };
   }
   if (view.sessionError) {
     return { nextKind: "daily", next: view.sessionError };
   }
   if (view.lease?.alive && view.lease.session) {
-    return { nextKind: "session-end", next: `latch session end --cwd ${view.cwd}` };
+    return { nextKind: "session-end", next: `latch session end${cwdFlag(view.cwd)}` };
   }
   if (!view.map || view.map.state === "miss" || view.map.state === "ambiguous") {
     return {
       nextKind: "map",
-      next: `latch map ${view.mapApp} --query "<说法>" --cwd ${view.cwd}`,
+      next: `latch map ${view.mapApp} --query "<说法>"${cwdFlag(view.cwd)}`,
     };
   }
   if (view.map.state === "hit") {
@@ -114,18 +115,18 @@ function decide(view: Omit<LoopView, "next" | "nextKind">): { nextKind: LoopView
       if (!view.session) {
         return {
           nextKind: "session-open",
-          next: `latch session open --cwd ${view.cwd} --target ${view.mapApp}`,
+          next: `latch session open --target ${view.mapApp}${cwdFlag(view.cwd)}`,
         };
       }
       const at = location ?? "<location>";
       const seen = observe ?? "<observe>";
       return {
         nextKind: "session-step",
-        next: `latch session step --cwd ${view.cwd} --at ${at} --position ${at} --observe "${seen}" --evidence <file>`,
+        next: `latch session step --at ${at} --position ${at} --observe "${seen}" --evidence <file>${cwdFlag(view.cwd)}`,
       };
     }
   }
-  return { nextKind: "daily", next: `latch route daily --cwd ${view.cwd}` };
+  return { nextKind: "daily", next: `latch route daily${cwdFlag(view.cwd)}` };
 }
 
 export async function loopView(cwd: string): Promise<LoopView> {

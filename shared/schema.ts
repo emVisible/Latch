@@ -268,6 +268,132 @@ export function canonicalPolicy(value: LatchPolicy): LatchPolicy {
   return { version: 1, changeDiscipline: discipline };
 }
 
+/**
+ * The committed manifest, `latch.json`.
+ *
+ * It holds only declarations that a human decides and that should be reviewed:
+ * which discipline rules apply, which hooks the repo wants, where skills mount.
+ * Everything the tool writes while running lives under `.latch/` instead — see
+ * docs/v5-manifest.md, "入库文件不能被工具写".
+ */
+export type LatchHooks = {
+  claude?: boolean;
+  cursor?: boolean;
+  git?: boolean;
+};
+
+export type LatchConfig = {
+  version: 1;
+  discipline: {
+    enabled: boolean;
+    moduleConstCase?: ModuleConstCase;
+  };
+  hooks?: LatchHooks;
+  skills?: { dir?: string };
+};
+
+export function validateConfig(value: unknown): string[] {
+  if (!isRecord(value)) return ["latch.json: 必须是对象"];
+  const issues: string[] = [];
+  if (value.version !== 1) issues.push("latch.json version: 必须是 1");
+
+  const discipline = value.discipline;
+  if (!isRecord(discipline)) {
+    issues.push("latch.json discipline: 必须是对象");
+  } else {
+    if (typeof discipline.enabled !== "boolean") {
+      issues.push("latch.json discipline.enabled: 必须是布尔值");
+    }
+    const mode = discipline.moduleConstCase;
+    const known = (MODULE_CONST_CASES as readonly string[]).includes(String(mode));
+    if (mode !== undefined && !known) {
+      issues.push("latch.json discipline.moduleConstCase: 只能是 screaming-snake / camel / off");
+    }
+    if (discipline.enabled === true && !known) {
+      issues.push("latch.json discipline.moduleConstCase: 启用时必填");
+    }
+  }
+
+  if (value.hooks !== undefined) {
+    if (!isRecord(value.hooks)) {
+      issues.push("latch.json hooks: 必须是对象");
+    } else {
+      for (const key of ["claude", "cursor", "git"] as const) {
+        const flag = value.hooks[key];
+        if (flag !== undefined && typeof flag !== "boolean") {
+          issues.push(`latch.json hooks.${key}: 必须是布尔值`);
+        }
+      }
+      for (const key of Object.keys(value.hooks)) {
+        if (!["claude", "cursor", "git"].includes(key)) {
+          issues.push(`latch.json hooks.${key}: 未知的 hook 提供方`);
+        }
+      }
+    }
+  }
+
+  if (value.skills !== undefined) {
+    if (!isRecord(value.skills)) {
+      issues.push("latch.json skills: 必须是对象");
+    } else if (value.skills.dir !== undefined && typeof value.skills.dir !== "string") {
+      issues.push("latch.json skills.dir: 必须是字符串");
+    }
+  }
+
+  return issues;
+}
+
+export function canonicalConfig(value: LatchConfig): LatchConfig {
+  const config: LatchConfig = {
+    version: 1,
+    discipline: { enabled: value.discipline.enabled },
+  };
+  if (value.discipline.moduleConstCase) {
+    config.discipline.moduleConstCase = value.discipline.moduleConstCase;
+  }
+  if (value.hooks) {
+    const hooks: LatchHooks = {};
+    for (const key of ["claude", "cursor", "git"] as const) {
+      if (value.hooks[key] !== undefined) hooks[key] = value.hooks[key];
+    }
+    if (Object.keys(hooks).length) config.hooks = hooks;
+  }
+  if (value.skills?.dir) config.skills = { dir: value.skills.dir };
+  return config;
+}
+
+/**
+ * The manifest's discipline block in the shape the snapshot already hashes.
+ *
+ * Keeping this mapping exact is what makes the v4 → v5 migration hash-neutral:
+ * `snapshotHash` digests `canonicalPolicy(policy)`, not the file it came from.
+ */
+export function policyOfConfig(config: LatchConfig): LatchPolicy {
+  return canonicalPolicy({
+    version: 1,
+    changeDiscipline: {
+      enabled: config.discipline.enabled,
+      ...(config.discipline.moduleConstCase
+        ? { moduleConstCase: config.discipline.moduleConstCase }
+        : {}),
+    },
+  });
+}
+
+/** The inverse, used by `latch migrate` and by init when adopting a legacy repo. */
+export function configOfPolicy(policy: LatchPolicy, extra: Partial<LatchConfig> = {}): LatchConfig {
+  return canonicalConfig({
+    version: 1,
+    discipline: {
+      enabled: policy.changeDiscipline.enabled,
+      ...(policy.changeDiscipline.moduleConstCase
+        ? { moduleConstCase: policy.changeDiscipline.moduleConstCase }
+        : {}),
+    },
+    ...extra,
+  });
+}
+
 export function validateSettings(value: unknown): string[] {
   const issues: string[] = [];
   if (!isRecord(value) || !Array.isArray(value.targets)) {

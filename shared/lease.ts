@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { repoLatch } from "./paths.js";
@@ -17,6 +18,35 @@ export function gitRoot(cwd: string): string {
   });
   if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
   return path.resolve(cwd);
+}
+
+/**
+ * ` --cwd <repo>` when the caller stands somewhere else, empty when they are
+ * already inside it.
+ *
+ * Hints must be pasteable, but "pasteable" depends on where the reader is. For
+ * someone who cd-ed in, an absolute path is ceremony; for a hook or an agent
+ * that ran from another directory, omitting it would silently retarget the
+ * command at the wrong repo. Comparing against the caller's git root gives each
+ * of them the right form without guessing.
+ */
+export function cwdFlag(repo: string): string {
+  let here: string;
+  try {
+    here = gitRoot(process.cwd());
+  } catch {
+    here = process.cwd();
+  }
+  // Compare real paths: on macOS `/tmp` is a symlink to `/private/tmp`, so a raw
+  // string compare reports "different repo" for the directory the caller is in.
+  const real = (p: string): string => {
+    try {
+      return fsSync.realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  return real(here) === real(path.resolve(repo)) ? "" : ` --cwd ${repo}`;
 }
 
 function alive(pid: number): boolean {
