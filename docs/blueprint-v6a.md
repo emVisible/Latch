@@ -63,3 +63,4 @@ Exit criterion：`npm run typecheck && npm test && latch doctor` 三者皆绿。
 - v1.0 2026-12-10 初稿：v6 阶段 A，五条任务。
 - v1.0 2026-12-10 确认：人类连续两次「forge」，视为 C1 通过，开始执行。
 - v1.0 2026-12-10 L1 S1-T2：`next --json` 改为纯 JSON（原来夹一行「下一步：」），两行协议只留给 `bot next`。
+- v1.0 2026-12-11 Review：`help all` 仍写旧名 `--target`（S1-T3 验收项）→ 改为 `--app`/`--repo`；子命令帮助条目此前不可达 → `map add --help` 现在解析到自身。

@@ -106,6 +106,13 @@ const COMMAND_HELP: Record<
   help: { usage: "help [all|<command>]", note: "打印总表；带命令名时等同该命令的 --help。" },
 };
 
+/** `map add --help` should describe `map add`, not `map`. */
+function helpTopic(cmd: string, positional: string[]): string {
+  const sub = positional[0];
+  if (sub && COMMAND_HELP[`${cmd} ${sub}`]) return `${cmd} ${sub}`;
+  return cmd;
+}
+
 function helpFor(cmd: string): string {
   const entry = COMMAND_HELP[cmd];
   if (!entry) return "";
@@ -124,7 +131,7 @@ function usage() {
   latch check <name>                       编译体检并写入 linkmap.json
   latch explain <name> [--cwd] [--window]  打印原子真值与各阶段命中
   latch slot <route> <slot>=pass|fail [--cwd] [--window]
-  latch hooks install|remove --target <id> [--route <name>] [--window <w>]
+  latch hooks install|remove --repo <id> [--route <name>] [--window <w>]   （旧名 --target）
   latch doctor                            挂载、hook、编译、规范体检
   latch init [--cwd <repo>] [--case screaming-snake|camel|off]
                                           写 latch.json、补 AGENTS.md、登记目标。不装 hook
@@ -132,11 +139,11 @@ function usage() {
   latch sync [--write] [--route <name>]   按 latch.json 的 hooks 安装/移除
   latch migrate [--write]                 旧 latch.policy.json → latch.json
   latch target add [<path>] [--id <id>] [--skill-dir <dir>]
-  latch session open --target <app>
-  latch session step --at <location> --position <位置> --observe <文字> --evidence <文件>
-  latch session end
+  latch session open --app <app>
+  latch session step --app <app> --at <location> --position <位置> --observe <文字> --evidence <文件>
+  latch session end --app <app>    （--app 旧名 --target）
   latch run <domain> [--cwd <repo>]        单域调试（slot 未答即失败）
-  latch rule <domain> [--write --target <id>] [--route <name>]
+  latch rule <domain> [--write --repo <id>] [--route <name>]
   latch atoms [--cwd] [--window]          打印当前快照的原子真值
   latch task open --intent <text> --durability once|lasting
                    [--writable <path>] [--fact <text> --source <path> --sha256 <hex>]
@@ -1527,7 +1534,7 @@ async function main(): Promise<number> {
       usageShort();
       return 0;
     }
-    const help = helpFor(cmd);
+    const help = helpFor(helpTopic(cmd, args.positional));
     if (help) {
       output(help);
       return 0;
@@ -1576,10 +1583,12 @@ async function main(): Promise<number> {
     case "next":
       return cmdNext(args);
     case "help": {
-      const topic = args.positional[0];
-      if (topic === "all") usage();
+      const topic = args.positional.join(" ");
+      if (args.positional[0] === "all") usage();
       else if (topic && helpFor(topic)) output(helpFor(topic));
-      else usageShort();
+      else if (args.positional[0] && helpFor(args.positional[0])) {
+        output(helpFor(args.positional[0]));
+      } else usageShort();
       return 0;
     }
     case "exam":

@@ -424,6 +424,17 @@ test("S1-T1 every entry point answers --help about itself", async () => {
     const first = out.stdout.split("\n")[0] ?? "";
     assert.match(first, new RegExp(`^用法：latch ${cmd.replace("-", "\\-")}`), `${cmd}: ${first}`);
   }
+
+  // Subcommands answer about themselves, and `help <cmd> <sub>` agrees.
+  for (const [args, expect] of [
+    [["map", "add", "--help"], "用法：latch map add"],
+    [["task", "open", "--help"], "用法：latch task open"],
+    [["help", "task", "open"], "用法：latch task open"],
+  ] as [string[], string][]) {
+    const out = await runCli(process.cwd(), args, process.env);
+    assert.equal(out.code, 0, out.stderr);
+    assert.ok(out.stdout.startsWith(expect), `${args.join(" ")}: ${out.stdout.split("\n")[0]}`);
+  }
 });
 
 test("S1-T2 read-only commands answer --json with one parseable object", async () => {

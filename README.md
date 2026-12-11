@@ -148,6 +148,9 @@ latch bot next
 
 以上都在目标仓库目录里跑。要操作另一个已登记的仓库，加 `--cwd <repo>`。
 
+每个命令都支持 `<命令> --help`（例如 `latch map add --help`）。只读命令支持 `--json`，输出是可解析的单个对象；`latch bot next` 保留「JSON + 下一步」两行协议。
+`--app` 指功能地图的 app 名，`--repo` 指已登记的仓库 id；两者的旧名都是 `--target`，仍然可用。
+
 改动纪律由仓库根目录的 `latch.json` 决定：`discipline.enabled` 为真时 `daily` 会跑纪律，为假时跳过。没有 `latch.json` 时命令直接拒绝，不会静默跳过。说明见 [docs/change-discipline.md](docs/change-discipline.md)。本机登记的目标仓库在 `~/.config/latch/config.json`。
 
 窗口 `--window`：`worktree`（含未跟踪新文件）| `staged` | `last-commit` | `range:<ref>` | `fixture:<file>`。
