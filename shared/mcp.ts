@@ -2,14 +2,11 @@ import fsSync from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { botNext } from "./bot.js";
-import { readConfig } from "./config.js";
-import { installedProviders, type HookProvider } from "./hooks.js";
-import { gitRoot } from "./lease.js";
-import { loopView } from "./loopView.js";
-import { LATCH_ROOT } from "./paths.js";
-import { policyOfConfig } from "./schema.js";
-import { loadSettings } from "./settings.js";
 import { readConfigState } from "./config.js";
+import { gitRoot } from "./lease.js";
+import { LATCH_ROOT } from "./paths.js";
+import { loadSettings } from "./settings.js";
+import { repoStatus } from "./status.js";
 import {
   checkRoute,
   explainRouteReport,
@@ -169,27 +166,7 @@ async function callTool(
     }
     case "status": {
       const repo = await resolveToolRepo(argString(args, "repo"));
-      const config = await readConfig(repo);
-      const policy = policyOfConfig(config);
-      const declared = (["claude", "cursor", "git"] as HookProvider[]).filter(
-        (p) => config.hooks?.[p] === true,
-      );
-      const installed = await installedProviders(repo);
-      const view = await loopView(repo);
-      return {
-        text: JSON.stringify(
-          {
-            repo,
-            discipline: policy.changeDiscipline,
-            hooks: { declared, installed },
-            next: view.next,
-            nextKind: view.nextKind,
-          },
-          null,
-          2,
-        ),
-        isError: false,
-      };
+      return { text: JSON.stringify(await repoStatus(repo), null, 2), isError: false };
     }
     case "check": {
       const route = argString(args, "route");

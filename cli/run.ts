@@ -47,8 +47,9 @@ import {
   readConfigState,
 } from "../shared/config.js";
 import { applySync, planSync, setHookProvider } from "../shared/sync.js";
-import { installedProviders, type HookProvider } from "../shared/hooks.js";
+import { type HookProvider } from "../shared/hooks.js";
 import { loopView } from "../shared/loopView.js";
+import { hooksDrifted, repoStatus } from "../shared/status.js";
 import { runMcpServer } from "../shared/mcp.js";
 import {
   answerSlot,
@@ -581,38 +582,23 @@ async function cmdSync(args: Args): Promise<number> {
 
 async function cmdStatus(args: Args): Promise<number> {
   const repo = await managedDir(args.flags);
-  const config = await readConfig(repo);
-  const installed = await installedProviders(repo);
-  const declared = (["claude", "cursor", "git"] as HookProvider[]).filter(
-    (p) => config.hooks?.[p] === true,
-  );
-  const view = await loopView(repo);
-  const data = {
-    repo,
-    config: path.join(repo, CONFIG_FILE),
-    discipline: config.discipline,
-    hooks: { declared, installed },
-    next: view.next,
-    nextKind: view.nextKind,
-  };
+  const status = await repoStatus(repo);
   if (flag(args.flags, "json")) {
-    output(JSON.stringify(data, null, 2));
+    output(JSON.stringify(status, null, 2));
     return 0;
   }
   output(`Latch · status`);
-  output(`仓库：${repo}`);
+  output(`仓库：${status.repo}`);
   output(`清单：${CONFIG_FILE}`);
   output(
-    config.discipline.enabled
-      ? `纪律：已启用 · moduleConstCase=${config.discipline.moduleConstCase}`
+    status.discipline.enabled
+      ? `纪律：已启用 · moduleConstCase=${status.discipline.moduleConstCase}`
       : "纪律：未启用",
   );
-  output(`hook 声明：${declared.length ? declared.join(", ") : "无"}`);
-  output(`hook 已装：${installed.length ? installed.join(", ") : "无"}`);
-  if (declared.length !== installed.length || declared.some((p) => !installed.includes(p))) {
-    output("  （与声明不一致，运行 latch sync 查看差异）");
-  }
-  if (view.next) output(`下一步：${view.next}`);
+  output(`hook 声明：${status.hooks.declared.length ? status.hooks.declared.join(", ") : "无"}`);
+  output(`hook 已装：${status.hooks.installed.length ? status.hooks.installed.join(", ") : "无"}`);
+  if (hooksDrifted(status)) output("  （与声明不一致，运行 latch sync 查看差异）");
+  if (status.next) output(`下一步：${status.next}`);
   return 0;
 }
 

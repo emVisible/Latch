@@ -72,3 +72,5 @@ Exit criterion：`npm test`、`bash scripts/smoke-install.sh`、`latch doctor` �
 - v1.0 2026-12-11 初稿：v6 阶段 C 第一片，五条任务。
 - v1.0 2026-12-11 确认：人类「forge」，C1 通过。
 - v1.0 2026-12-11 L1 S1-T2：MCP 的 `check` 改为不写 linkmap（CLI 仍写）。一个查询不该改产物。
+- v1.0 2026-12-11 Review：`status` 的载荷在 CLI 与 MCP 各写一遍 → 抽到 `shared/status.ts`；
+  S1-T2 验收里「未初始化仓库要提示 latch init」缺证据 → 补测。

@@ -187,11 +187,26 @@ test("S1-T3 a tool call refuses repos that are neither the workspace nor registe
     });
     assert.equal(toolText(current).isError, false);
 
+    // A registered repo that was never initialized must say so by name.
+    const uninitialized = await makeRepo({ config: "none" });
+    try {
+      await addTarget(uninitialized);
+      const bare = await client.request(5, "tools/call", {
+        name: "status",
+        arguments: { repo: uninitialized },
+      });
+      const bareOut = toolText(bare);
+      assert.equal(bareOut.isError, true);
+      assert.match(bareOut.text, /latch init/);
+    } finally {
+      await cleanup(uninitialized);
+    }
+
     // A registered target is allowed even though it is not this workspace.
     const other = await makeRepo();
     try {
       await addTarget(other);
-      const registered = await client.request(4, "tools/call", {
+      const registered = await client.request(6, "tools/call", {
         name: "status",
         arguments: { repo: other },
       });
