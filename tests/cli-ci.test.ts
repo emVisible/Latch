@@ -4,6 +4,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
+// Side effect: isolate LATCH_SETTINGS so tests never read the developer machine.
+import "./helpers.js";
 
 /**
  * CI support: the JSON contract `latch check --json` exposes, and the workflow
@@ -48,6 +50,13 @@ test("S1-T1 latch check --json is a parseable contract that agrees with the exit
   assert.equal(typeof parsed.linkmapWritten, "boolean");
   assert.equal("masks" in parsed, false, "the compile tables must not flood CI logs");
   assert.equal("linkmap" in parsed, false);
+
+  // Failure side of the same contract: an unreadable route is still JSON, exit 2.
+  const missing = await run(["check", "no-such-route", "--json"]);
+  assert.equal(missing.code, 2, missing.stdout);
+  const missingParsed = JSON.parse(missing.stdout) as { ok: boolean; issues: { code: string }[] };
+  assert.equal(missingParsed.ok, false);
+  assert.equal(missingParsed.issues[0]?.code, "unreadable");
 });
 
 test("S1-T3 the workflow triggers on push and PR and calls scripts/ci.sh --smoke", async () => {

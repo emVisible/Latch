@@ -71,3 +71,5 @@ Exit criterion：`bash scripts/ci.sh` 退出 0；工作流 YAML 通过结构测�
 - v1.0 2026-12-11 初稿：D 选题 CI，四条任务。
 - v1.1 2026-12-11 L2 T3：runner 从 macOS 改为 ubuntu-latest。smoke 不依赖 `lsof`，Linux 可跑且成本低一个量级。
 - v1.1 2026-12-11 L1 T1：`--json` 模式不再写 linkmap（CI 只读查询不该改入库产物）。
+- v1.1 2026-12-11 Review：验收写了「ok 与退出码一致（失败 2）」但只测了通过分支；未知路由原先打栈退出 1。
+  改为 JSON `ok:false` + `issues[0].code=unreadable` + 退出 2，并补测。CI 测试加环境隔离。

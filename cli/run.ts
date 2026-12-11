@@ -460,12 +460,38 @@ async function cmdRoute(args: Args): Promise<number> {
 async function cmdCheck(args: Args): Promise<number> {
   const name = args.positional[0];
   if (!name) return 2;
+  const asJson = flag(args.flags, "json");
   // `--json` is the CI/read-only mode: asking "does it compile" must not rewrite
   // a tracked artifact on every run. Text mode keeps its historical behavior.
-  const { report, linkmapWritten } = await checkRoute(name, {
-    write: !flag(args.flags, "json"),
-  });
-  if (flag(args.flags, "json")) {
+  let report;
+  let linkmapWritten: boolean;
+  try {
+    const result = await checkRoute(name, { write: !asJson });
+    report = result.report;
+    linkmapWritten = result.linkmapWritten;
+  } catch (e) {
+    // A missing or unreadable route is still an answer; CI must parse it rather
+    // than receive a stack trace on stdout.
+    const message = e instanceof Error ? e.message : String(e);
+    if (asJson) {
+      output(
+        JSON.stringify(
+          {
+            ok: false,
+            route: name,
+            issues: [{ code: "unreadable", severity: "error", message }],
+            linkmapWritten: false,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error(message);
+    }
+    return 2;
+  }
+  if (asJson) {
     // Field names are a contract; the heavy masks/linkmap stay out so a failing
     // compile does not flood a log with tables.
     output(
